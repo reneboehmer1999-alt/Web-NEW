@@ -1,0 +1,422 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Analogfotografie Workshop</title>
+    
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    
+    <!-- Google Fonts: Montserrat & Hind -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Hind:wght@400;600&family=Montserrat:wght@700&display=swap" rel="stylesheet">
+
+    <style>
+        /* Custom styles with new font pairing and color palette */
+        body {
+            font-family: 'Hind', sans-serif;
+            background-color: #eeede8; /* RGB(238, 237, 232) */
+            color: #656c74; /* RGB(101, 108, 116) */
+        }
+        h1, h2, h3, h4, h5, h6 {
+            font-family: 'Montserrat', serif;
+            color: #262125; /* RGB(38, 33, 37) */
+        }
+        .nav-link {
+            cursor: pointer;
+            transition: color 0.3s ease, border-color 0.3s ease;
+            font-family: 'Hind', sans-serif;
+            font-weight: 600;
+        }
+        .nav-link:hover {
+            color: #a47f48; /* Gold Accent: RGB(164, 127, 72) */
+        }
+        .nav-link.active {
+            color: #a47f48;
+            border-bottom: 2px solid #a47f48;
+        }
+        .custom-btn {
+            background-color: #a47f48;
+            color: #ffffff;
+            transition: all 0.2s ease-in-out;
+        }
+        .custom-btn:hover {
+            background-color: #8e6d3c; /* Darker gold for hover */
+            transform: translateY(-2px);
+            box-shadow: 0 4px 12px rgba(0,0,0,0.1);
+        }
+        /* Custom focus styles for form inputs */
+        input[type="text"]:focus,
+        input[type="email"]:focus,
+        input[type="tel"]:focus {
+            --tw-ring-color: #a47f48;
+            border-color: #a47f48;
+        }
+        /* Custom radio button check color */
+        input[type="radio"] {
+            color: #a47f48;
+        }
+        input[type="radio"]:focus {
+             --tw-ring-color: #a47f48;
+        }
+        /* Page transition animation */
+        .page {
+            display: none; /* Hide pages by default */
+            animation: fadeIn 0.5s ease-in-out;
+        }
+        .page.active {
+            display: block; /* Show active page */
+        }
+        @keyframes fadeIn {
+            from { opacity: 0; transform: translateY(10px); }
+            to { opacity: 1; transform: translateY(0); }
+        }
+        /* Styles for the map dropdown */
+        #map-container {
+            max-height: 0;
+            overflow: hidden;
+            transition: max-height 0.7s ease-in-out;
+        }
+        #map-container.open {
+            max-height: 500px; /* A value larger than the map's height */
+        }
+        /* Styles for Full Screen Video Header */
+        .video-header {
+            position: relative;
+            height: 100vh; /* Full viewport height */
+            width: 100%;
+            overflow: hidden;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+        }
+        .video-header video {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            min-width: 100%;
+            min-height: 100%;
+            width: auto;
+            height: auto;
+            transform: translateX(-50%) translateY(-50%);
+            z-index: -1;
+        }
+        .video-overlay {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            background-color: rgba(38, 33, 37, 0.5); /* Dark overlay from color palette */
+        }
+        /* Scroll Down Arrow */
+        .scroll-down {
+            position: absolute;
+            bottom: 30px;
+            left: 50%;
+            transform: translateX(-50%);
+            width: 24px;
+            height: 24px;
+            border-left: 2px solid white;
+            border-bottom: 2px solid white;
+            transform: translateX(-50%) rotate(-45deg);
+            animation: bounce 2s infinite;
+        }
+        @keyframes bounce {
+            0%, 20%, 50%, 80%, 100% {
+                transform: translateX(-50%) rotate(-45deg) translateY(0);
+            }
+            40% {
+                transform: translateX(-50%) rotate(-45deg) translateY(-10px);
+            }
+            60% {
+                transform: translateX(-50%) rotate(-45deg) translateY(-5px);
+            }
+        }
+    </style>
+</head>
+<body>
+
+    <!-- Full Screen Header Section -->
+    <header class="video-header">
+        <!-- Video source updated to local file -->
+        <video playsinline autoplay muted loop poster="Header.mp4">
+            <source src="videos/header.mp4" type="video/mp4">
+            Dein Browser unterstützt das Video-Tag nicht.
+        </video>
+        <div class="video-overlay"></div>
+        <div class="relative z-10 text-center p-4">
+            <h1 class="text-4xl md:text-6xl font-bold mb-2 text-white">Analogfotografie Workshop</h1>
+            <p class="text-lg md:text-xl text-gray-200">Neu in Graz.</p>
+        </div>
+        <div class="scroll-down"></div>
+    </header>
+
+    <!-- Main Content Container (starts below the header) -->
+    <div class="container mx-auto max-w-5xl p-4 md:p-8 -mt-16 relative z-10">
+
+        <!-- Navigation -->
+        <nav class="bg-white/60 rounded-xl shadow-sm mb-8 p-4 flex justify-center space-x-6 md:space-x-10 backdrop-blur-md ring-1 ring-black/5">
+            <a id="nav-info" class="nav-link text-lg pb-2">Info</a>
+            <a id="nav-booking" class="nav-link text-lg pb-2">Jetzt Buchen</a>
+        </nav>
+
+        <!-- Main Content: Pages will be toggled here -->
+        <main id="main-content">
+
+            <!-- Page 1: Workshop Info -->
+            <section id="page-info" class="page active bg-white/60 rounded-xl shadow-sm p-6 md:p-10 backdrop-blur-md ring-1 ring-black/5">
+                <h2 class="text-3xl font-bold mb-6 text-center">Ab sofort regelmäßig in Graz!</h2>
+                <div class="space-y-10">
+                    <div>
+                        <h3 class="text-2xl font-bold mb-3 border-b pb-2" style="border-color: rgba(164, 127, 72, 0.2);">Über die Workshops</h3>
+                        <p class="text-lg leading-relaxed">
+                            Unsere Workshops finden einmal pro Woche samstags statt und bieten dir die Möglichkeit, dich am Anfang jedes Monats flexibel für einen oder mehrere Termine anzumelden. Jede Woche widmen wir uns spannenden, neuen Themen. Jeder Workshop besteht aus einer Stunde Theorie, gefolgt von drei Stunden Praxis. Dabei geht es nicht nur ums Lernen, sondern auch um den Austausch und die Geselligkeit! Wir möchten, dass die Workshops gleichermaßen ein Ort des menschlichen Austauschs und der fotografischen Weiterbildung sind.
+                        </p>
+                    </div>
+                    <div>
+                        <h3 class="text-2xl font-bold mb-3 border-b pb-2" style="border-color: rgba(164, 127, 72, 0.2);">Preise und Teilnehmerzahlen</h3>
+                        <p class="text-lg leading-relaxed">
+                           Die Teilnahmegebühr beträgt 50 EUR brutto. Wir haben diesen Preis bewusst gewählt, um dir eine regelmäßige Teilnahme erschwinglich zu machen. Damit der Workshop stattfinden kann, benötigen wir mindestens 6 Anmeldungen.
+                        </p>
+                    </div>
+                     <div>
+                        <h3 class="text-2xl font-bold mb-3 border-b pb-2" style="border-color: rgba(164, 127, 72, 0.2);">Ort</h3>
+                        <p class="text-lg leading-relaxed mb-4">
+                           Die Theoriestunde findet in meinem Studio Blend. statt. Die anschließende Praxis ist flexibel und kann je nach Stimmung, Wetter oder Inhalt variieren – lass dich überraschen!
+                        </p>
+                        <!-- Button to toggle map visibility -->
+                        <button id="toggle-map-btn" class="custom-btn w-full font-bold py-2 px-4 rounded-lg mb-4 shadow-md">
+                            Karte anzeigen
+                        </button>
+                        <!-- Map container for dropdown -->
+                        <div id="map-container" class="rounded-xl overflow-hidden shadow-sm ring-1 ring-black/5">
+                            <iframe src="https://www.google.com/maps/embed?pb=!1m18!1m12!1m3!1d2798.704722806361!2d15.421751076277745!3d47.073061424668744!2m3!1f0!2f0!3f0!3m2!1i1024!2i768!4f13.1!3m3!1m2!1s0x476e35758e45186b%3A0x5f43256b18e73726!2sFotostudio%20Blendpunkt!5e1!3m2!1sde!2sat!4v1754131591570!5m2!1sde!2sat" width="100%" height="450" style="border:0;" allowfullscreen="" loading="lazy" referrerpolicy="no-referrer-when-downgrade"></iframe>
+                        </div>
+                    </div>
+                    <div>
+                        <h3 class="text-2xl font-bold mb-3 border-b pb-2" style="border-color: rgba(164, 127, 72, 0.2);">Was du mitbringen solltest</h3>
+                        <p class="text-lg leading-relaxed">
+                            Deine Kamera (am liebsten analog!), Interesse und natürlich viel Freude an der Fotografie!
+                        </p>
+                    </div>
+                    <!-- Instructor Section -->
+                    <div class="border-t pt-8" style="border-color: rgba(164, 127, 72, 0.2);">
+                        <h3 class="text-2xl font-bold mb-4">Lerne den Workshopleiter kennen</h3>
+                        <div class="flex flex-col md:flex-row items-center gap-6">
+                            <!-- Updated img tag with srcset for the instructor image (photo1) -->
+                            <img src="photos/photo1_1000px.jpg"
+                                 srcset="photos/photo1_600px.jpg 600w,
+                                         photos/photo1_1000px.jpg 1000w,
+                                         photos/photo1_1600px.jpg 1600w"
+                                 sizes="160px"
+                                 alt="Portrait von René Böhmer" 
+                                 class="w-40 h-40 rounded-full shadow-sm object-cover flex-shrink-0 ring-1 ring-black/5"
+                                 onerror="this.onerror=null;this.src='https://placehold.co/400x400/c0c0c0/333?text=Bild+nicht+gefunden';">
+                            <div>
+                                <h4 class="text-xl font-bold">René Böhmer</h4>
+                                <p class="text-lg leading-relaxed mt-2">
+                                    “Ich beschäftige mich seit vielen Jahren nahe zu ausschließlich mit analoger Fotografie. Mein Ansatz zielt
+darauf ab, die Fotografie zu simplifizieren und zu entschlüsseln, um ein menschlich freies
+und authentisches Arbeiten zu fördern.”
+
+                                </p>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </section>
+
+            <!-- Page 2: Booking Form -->
+            <section id="page-booking" class="page bg-white/60 rounded-xl shadow-sm p-6 md:p-10 backdrop-blur-md ring-1 ring-black/5">
+                <h2 class="text-3xl font-bold mb-6 border-b pb-4" style="border-color: rgba(164, 127, 72, 0.2);">Buche deinen Platz</h2>
+                <!-- Form updated with Formspree endpoint -->
+                <form id="booking-form" action="https://formspree.io/f/movlnjgk" method="POST" class="space-y-6">
+                    <!-- Date Selection -->
+                    <div>
+                        <label class="block text-xl font-bold mb-3">Wähle einen Termin</label>
+                        <!-- This container will be filled dynamically by Firebase -->
+                        <div id="date-selection-container" class="space-y-4">
+                            <p class="text-center col-span-full">Lade Termine...</p>
+                        </div>
+                    </div>
+
+                    <!-- Personal Information -->
+                    <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
+                        <div>
+                            <label for="name" class="block text-sm font-semibold mb-1">Vollständiger Name</label>
+                            <input type="text" id="name" name="name" required class="w-full p-3 bg-white/80 border border-gray-900/10 rounded-lg focus:ring-2">
+                        </div>
+                        <div>
+                            <label for="email" class="block text-sm font-semibold mb-1">E-Mail-Adresse</label>
+                            <input type="email" id="email" name="email" required class="w-full p-3 bg-white/80 border border-gray-900/10 rounded-lg focus:ring-2">
+                        </div>
+                    </div>
+                     <div>
+                        <label for="phone" class="block text-sm font-semibold mb-1">Telefonnummer</label>
+                        <input type="tel" id="phone" name="phone" required class="w-full p-3 bg-white/80 border border-gray-900/10 rounded-lg focus:ring-2">
+                    </div>
+
+                    <!-- Submit Button -->
+                    <div>
+                        <button type="submit" class="custom-btn w-full font-bold py-3 px-4 rounded-lg shadow-md">
+                            Buchung bestätigen
+                        </button>
+                    </div>
+                </form>
+                <!-- Success Message -->
+                <div id="success-message" class="hidden mt-6 p-4 bg-green-100 text-green-800 border border-green-300 rounded-lg">
+                    Vielen Dank für deine Buchung! Wir haben eine Bestätigung an deine E-Mail-Adresse gesendet.
+                </div>
+                <!-- Error Message -->
+                <div id="error-message" class="hidden mt-6 p-4 bg-red-100 text-red-800 border border-red-300 rounded-lg">
+                    Hoppla! Beim Senden des Formulars ist ein Problem aufgetreten. Bitte versuche es später erneut.
+                </div>
+            </section>
+
+        </main>
+
+        <!-- Footer -->
+        <footer class="text-center mt-12">
+            <p>&copy; 2025 René Böhmer. Alle Rechte vorbehalten.</p>
+            <div class="mt-4">
+                <a href="admin.html" class="text-xs text-gray-400 hover:text-gray-600 transition">Admin Login</a>
+            </div>
+        </footer>
+
+    </div>
+
+    <!-- Firebase SDKs for the public page -->
+    <script type="module">
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/9.15.0/firebase-app.js";
+        import { getFirestore, collection, getDocs, query, orderBy } from "https://www.gstatic.com/firebasejs/9.15.0/firebase-firestore.js";
+
+        const firebaseConfig = {
+          apiKey: "AIzaSyD-Se-mXMJhVlxq6PveXxLws-0vdyH5Jn8",
+          authDomain: "workshopweb-c4c84.firebaseapp.com",
+          projectId: "workshopweb-c4c84",
+          storageBucket: "workshopweb-c4c84.appspot.com",
+          messagingSenderId: "1029294129460",
+          appId: "1:1029294129460:web:ad4b288c37ff09b9ce6561"
+        };
+
+        const app = initializeApp(firebaseConfig);
+        const db = getFirestore(app);
+
+        async function loadWorkshopDates() {
+            const datesContainer = document.getElementById('date-selection-container');
+            
+            try {
+                const datesCollection = collection(db, 'workshop-dates');
+                const q = query(datesCollection, orderBy("date", "asc"));
+                const querySnapshot = await getDocs(q);
+
+                datesContainer.innerHTML = ''; 
+
+                if (querySnapshot.empty) {
+                    datesContainer.innerHTML = '<p class="text-center col-span-full">Derzeit sind keine Termine verfügbar.</p>';
+                    return;
+                }
+
+                querySnapshot.forEach((doc) => {
+                    const dateData = doc.data();
+                    const dateValue = dateData.date;
+                    const timeValue = dateData.time || '';
+                    const durationValue = dateData.duration || '';
+                    const priceValue = dateData.price || '';
+                    const themeValue = dateData.theme || 'Kein Thema angegeben';
+                    
+                    const date = new Date(dateValue + 'T00:00:00');
+                    const options = { day: '2-digit', month: 'long', year: 'numeric' };
+                    const formattedDate = date.toLocaleDateString('de-DE', options);
+
+                    const label = document.createElement('label');
+                    label.className = 'block p-4 border border-gray-900/10 rounded-xl cursor-pointer hover:bg-amber-50/50 transition';
+                    
+                    const radioValue = `${formattedDate} um ${timeValue} Uhr (${durationValue}) - Preis: ${priceValue} - Thema: ${themeValue}`;
+                    
+                    label.innerHTML = `
+                        <div class="flex items-start">
+                            <input type="radio" name="workshop_details" value="${radioValue}" class="mt-1 mr-3 focus:ring-1" required>
+                            <div>
+                                <p class="font-bold text-lg" style="color: #262125;">${formattedDate}</p>
+                                <p class="font-semibold text-base" style="color: #656c74;">${timeValue} Uhr - ${durationValue} - <span class="font-bold" style="color: #262125;">${priceValue}</span></p>
+                                <p class="text-base mt-1">${themeValue}</p>
+                            </div>
+                        </div>
+                    `;
+                    datesContainer.appendChild(label);
+                });
+            } catch (error) {
+                console.error("Error fetching dates: ", error);
+                datesContainer.innerHTML = '<p class="text-center col-span-full text-red-500">Fehler beim Laden der Termine.</p>';
+            }
+        }
+
+        document.addEventListener('DOMContentLoaded', function() {
+            const navInfo = document.getElementById('nav-info');
+            const navBooking = document.getElementById('nav-booking');
+            const pageInfo = document.getElementById('page-info');
+            const pageBooking = document.getElementById('page-booking');
+            const bookingForm = document.getElementById('booking-form');
+            const successMessage = document.getElementById('success-message');
+            const errorMessage = document.getElementById('error-message');
+            const toggleMapBtn = document.getElementById('toggle-map-btn');
+            const mapContainer = document.getElementById('map-container');
+
+            loadWorkshopDates();
+
+            function showPage(pageId) {
+                document.querySelectorAll('.page').forEach(page => page.classList.remove('active'));
+                document.querySelectorAll('.nav-link').forEach(link => link.classList.remove('active'));
+                document.getElementById(pageId).classList.add('active');
+                document.getElementById(pageId === 'page-info' ? 'nav-info' : 'nav-booking').classList.add('active');
+            }
+
+            showPage('page-info');
+
+            navInfo.addEventListener('click', () => showPage('page-info'));
+            navBooking.addEventListener('click', () => showPage('page-booking'));
+
+            toggleMapBtn.addEventListener('click', () => {
+                const isOpen = mapContainer.classList.toggle('open');
+                toggleMapBtn.textContent = isOpen ? 'Karte ausblenden' : 'Karte anzeigen';
+            });
+
+            bookingForm.addEventListener('submit', function(event) {
+                event.preventDefault();
+                const formData = new FormData(bookingForm);
+                const formAction = bookingForm.getAttribute('action');
+
+                fetch(formAction, {
+                    method: 'POST',
+                    body: formData,
+                    headers: { 'Accept': 'application/json' }
+                }).then(response => {
+                    if (response.ok) {
+                        bookingForm.style.display = 'none';
+                        successMessage.style.display = 'block';
+                        errorMessage.style.display = 'none';
+                        setTimeout(() => {
+                            bookingForm.reset();
+                            bookingForm.style.display = 'block';
+                            successMessage.style.display = 'none';
+                            showPage('page-info');
+                        }, 5000);
+                    } else {
+                        errorMessage.style.display = 'block';
+                        successMessage.style.display = 'none';
+                    }
+                }).catch(error => {
+                    console.error('Form submission error:', error);
+                    errorMessage.style.display = 'block';
+                    successMessage.style.display = 'none';
+                });
+            });
+        });
+    </script>
+
+</body>
+</html>

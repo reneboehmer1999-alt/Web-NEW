@@ -1,0 +1,215 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Workshop Admin</title>
+    
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    
+    <!-- Google Fonts: Montserrat & Hind -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Hind:wght@400;600&family=Montserrat:wght@700&display=swap" rel="stylesheet">
+
+    <style>
+        body {
+            font-family: 'Hind', sans-serif;
+            background-color: #f1f2f6;
+        }
+        h1, h2, h3, h4, h5, h6 {
+            font-family: 'Montserrat', serif;
+            color: #262125;
+        }
+        .custom-btn {
+            background-color: #a47f48;
+            color: #ffffff;
+            transition: all 0.2s ease-in-out;
+        }
+        .custom-btn:hover {
+            background-color: #8e6d3c;
+        }
+        .delete-btn {
+            background-color: #e53e3e;
+        }
+        .delete-btn:hover {
+            background-color: #c53030;
+        }
+        input:focus, textarea:focus {
+            --tw-ring-color: #a47f48;
+            border-color: #a47f48;
+        }
+    </style>
+</head>
+<body class="flex items-center justify-center min-h-screen">
+
+    <!-- Main Container -->
+    <div class="w-full max-w-2xl p-8 space-y-6">
+
+        <!-- Login Section -->
+        <div id="login-section" class="bg-white p-8 rounded-xl shadow-sm ring-1 ring-black/5">
+            <h2 class="text-2xl font-bold text-center mb-6">Admin Login</h2>
+            <form id="login-form" class="space-y-4">
+                <div>
+                    <label for="email" class="block text-sm font-semibold mb-1">Email</label>
+                    <input type="email" id="email" required class="w-full p-3 bg-gray-50 border border-gray-300 rounded-lg focus:ring-2">
+                </div>
+                <div>
+                    <label for="password" class="block text-sm font-semibold mb-1">Passwort</label>
+                    <input type="password" id="password" required class="w-full p-3 bg-gray-50 border border-gray-300 rounded-lg focus:ring-2">
+                </div>
+                <button type="submit" class="custom-btn w-full font-bold py-3 px-4 rounded-lg">Login</button>
+                <p id="login-error" class="text-red-500 text-sm text-center mt-2"></p>
+            </form>
+        </div>
+
+        <!-- Dashboard Section (Hidden by default) -->
+        <div id="dashboard-section" class="hidden bg-white p-8 rounded-xl shadow-sm ring-1 ring-black/5">
+            <div class="flex justify-between items-center mb-6">
+                <h2 class="text-2xl font-bold">Termine verwalten</h2>
+                <button id="logout-btn" class="text-sm font-semibold text-gray-600 hover:text-red-500">Logout</button>
+            </div>
+
+            <!-- Add Date Form -->
+            <form id="add-date-form" class="space-y-4 mb-6">
+                <div class="grid grid-cols-1 md:grid-cols-4 gap-4">
+                    <div>
+                        <label for="new-date" class="block text-sm font-semibold mb-1">Datum</label>
+                        <input type="date" id="new-date" required class="w-full p-3 bg-gray-50 border border-gray-300 rounded-lg focus:ring-2">
+                    </div>
+                    <div>
+                        <label for="new-time" class="block text-sm font-semibold mb-1">Uhrzeit</label>
+                        <input type="text" id="new-time" placeholder="12:00" required class="w-full p-3 bg-gray-50 border border-gray-300 rounded-lg focus:ring-2">
+                    </div>
+                    <div>
+                        <label for="new-duration" class="block text-sm font-semibold mb-1">Dauer</label>
+                        <input type="text" id="new-duration" placeholder="4 Stunden" required class="w-full p-3 bg-gray-50 border border-gray-300 rounded-lg focus:ring-2">
+                    </div>
+                    <div>
+                        <label for="new-price" class="block text-sm font-semibold mb-1">Preis</label>
+                        <input type="text" id="new-price" placeholder="50 €" required class="w-full p-3 bg-gray-50 border border-gray-300 rounded-lg focus:ring-2">
+                    </div>
+                </div>
+                <div>
+                    <label for="new-theme" class="block text-sm font-semibold mb-1">Thema / Beschreibung</label>
+                    <textarea id="new-theme" rows="3" placeholder="Beschreibe das Thema des Workshops..." required class="w-full p-3 bg-gray-50 border border-gray-300 rounded-lg focus:ring-2"></textarea>
+                </div>
+                <button type="submit" class="custom-btn w-full font-bold py-3 px-4 rounded-lg">Termin Hinzufügen</button>
+            </form>
+
+            <!-- Dates List -->
+            <div>
+                <h3 class="text-lg font-bold mb-2 border-t pt-4">Aktuelle Termine</h3>
+                <ul id="dates-list" class="space-y-3">
+                    <!-- Dates will be populated here by JavaScript -->
+                    <li class="text-center text-gray-500">Lade Termine...</li>
+                </ul>
+            </div>
+        </div>
+    </div>
+
+    <!-- Firebase SDKs -->
+    <script type="module">
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/9.15.0/firebase-app.js";
+        import { getAuth, signInWithEmailAndPassword, onAuthStateChanged, signOut } from "https://www.gstatic.com/firebasejs/9.15.0/firebase-auth.js";
+        import { getFirestore, collection, addDoc, onSnapshot, doc, deleteDoc, query, orderBy } from "https://www.gstatic.com/firebasejs/9.15.0/firebase-firestore.js";
+
+        const firebaseConfig = {
+          apiKey: "AIzaSyD-Se-mXMJhVlxq6PveXxLws-0vdyH5Jn8",
+          authDomain: "workshopweb-c4c84.firebaseapp.com",
+          projectId: "workshopweb-c4c84",
+          storageBucket: "workshopweb-c4c84.appspot.com",
+          messagingSenderId: "1029294129460",
+          appId: "1:1029294129460:web:ad4b288c37ff09b9ce6561"
+        };
+
+        const app = initializeApp(firebaseConfig);
+        const auth = getAuth(app);
+        const db = getFirestore(app);
+
+        const loginSection = document.getElementById('login-section');
+        const dashboardSection = document.getElementById('dashboard-section');
+        const loginForm = document.getElementById('login-form');
+        const loginError = document.getElementById('login-error');
+        const logoutBtn = document.getElementById('logout-btn');
+        const addDateForm = document.getElementById('add-date-form');
+        const newDateInput = document.getElementById('new-date');
+        const newTimeInput = document.getElementById('new-time');
+        const newDurationInput = document.getElementById('new-duration');
+        const newPriceInput = document.getElementById('new-price');
+        const newThemeInput = document.getElementById('new-theme');
+        const datesList = document.getElementById('dates-list');
+
+        loginForm.addEventListener('submit', (e) => {
+            e.preventDefault();
+            signInWithEmailAndPassword(auth, loginForm.email.value, loginForm.password.value)
+                .catch(err => { loginError.textContent = "Falsche E-Mail oder falsches Passwort."; });
+        });
+
+        logoutBtn.addEventListener('click', () => signOut(auth));
+
+        onAuthStateChanged(auth, user => {
+            if (user) {
+                loginSection.style.display = 'none';
+                dashboardSection.style.display = 'block';
+                loadDates();
+            } else {
+                loginSection.style.display = 'block';
+                dashboardSection.style.display = 'none';
+            }
+        });
+
+        const datesCollection = collection(db, 'workshop-dates');
+
+        function loadDates() {
+            const q = query(datesCollection, orderBy("date", "asc"));
+            onSnapshot(q, (snapshot) => {
+                datesList.innerHTML = '';
+                if (snapshot.empty) {
+                    datesList.innerHTML = '<li>Keine Termine gefunden.</li>';
+                    return;
+                }
+                snapshot.forEach(doc => {
+                    const dateData = doc.data();
+                    const li = document.createElement('li');
+                    li.className = 'flex justify-between items-start p-3 bg-gray-50 rounded-lg';
+                    li.innerHTML = `
+                        <div class="flex-grow">
+                            <p class="font-bold text-gray-800">${formatDateForDisplay(dateData.date)} - ${dateData.time || ''} Uhr (${dateData.duration || 'N/A'}) - ${dateData.price || 'N/A'}</p>
+                            <p class="text-sm text-gray-600 mt-1">${dateData.theme || 'Kein Thema'}</p>
+                        </div>
+                        <button data-id="${doc.id}" class="delete-btn text-white text-xs font-bold py-1 px-2 rounded-md ml-4 flex-shrink-0">Löschen</button>
+                    `;
+                    datesList.appendChild(li);
+                });
+            });
+        }
+
+        addDateForm.addEventListener('submit', (e) => {
+            e.preventDefault();
+            addDoc(datesCollection, {
+                date: newDateInput.value,
+                time: newTimeInput.value,
+                duration: newDurationInput.value,
+                price: newPriceInput.value,
+                theme: newThemeInput.value
+            }).then(() => addDateForm.reset());
+        });
+
+        datesList.addEventListener('click', (e) => {
+            if (e.target.classList.contains('delete-btn')) {
+                const id = e.target.getAttribute('data-id');
+                if (confirm('Diesen Termin wirklich löschen?')) {
+                    deleteDoc(doc(db, 'workshop-dates', id));
+                }
+            }
+        });
+
+        function formatDateForDisplay(dateString) {
+            const date = new Date(dateString + 'T00:00:00');
+            return date.toLocaleDateString('de-DE', { year: 'numeric', month: 'long', day: 'numeric' });
+        }
+    </script>
+</body>
+</html>
