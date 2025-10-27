@@ -2,6 +2,7 @@ import tkinter as tk
 from tkinter import ttk, colorchooser, messagebox, filedialog
 import matplotlib.pyplot as plt
 from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg
+from matplotlib.patches import Arc
 import math
 
 class ISOAnalysisWindow:
@@ -37,6 +38,18 @@ class ISOAnalysisWindow:
         analyze_btn = tk.Button(param_frame, text="Run Analysis", command=self.run_analysis,
                                bg="#4a90d9", fg="white", font=("Helvetica", 10, "bold"))
         analyze_btn.grid(row=0, column=3, padx=20, pady=5)
+
+        # Visualization options
+        viz_frame = tk.LabelFrame(main_frame, text="Visualization Options", padx=10, pady=5)
+        viz_frame.pack(fill=tk.X, pady=(0, 10))
+
+        self.show_iso_viz = tk.BooleanVar(value=True)
+        self.show_ci_viz = tk.BooleanVar(value=True)
+        self.show_fg_viz = tk.BooleanVar(value=True)
+
+        tk.Checkbutton(viz_frame, text="Show ISO Speed Analysis (m, n, ΔD)", variable=self.show_iso_viz, command=self.run_analysis).pack(side=tk.LEFT, padx=10)
+        tk.Checkbutton(viz_frame, text="Show Contrast Index Analysis (Arcs)", variable=self.show_ci_viz, command=self.run_analysis).pack(side=tk.LEFT, padx=10)
+        tk.Checkbutton(viz_frame, text="Show Fractional Gradient Point", variable=self.show_fg_viz, command=self.run_analysis).pack(side=tk.LEFT, padx=10)
 
         # Middle section: Results panel
         results_frame = tk.LabelFrame(main_frame, text="Analysis Results", padx=10, pady=10)
@@ -84,19 +97,79 @@ class ISOAnalysisWindow:
         # Initialize with analysis
         self.run_analysis()
 
-    def calculate_contrast_index(self, x_data, y_data, log_hm):
-        """Calculate Contrast Index (CI) - average gradient over 1.3 log H range"""
-        try:
-            # CI is measured from point m to point n (1.3 log H apart)
-            log_hn = log_hm + 1.30
-            density_m = self.interpolate_density(x_data, y_data, log_hm)
-            density_n = self.interpolate_density(x_data, y_data, log_hn)
-
-            if density_m is not None and density_n is not None:
-                ci = (density_n - density_m) / 1.30
-                return ci
+    def calculate_contrast_index(self, x_data, y_data):
+        """
+        Calculate Contrast Index (CI) using a geometric method by finding an
+        optimal pivot point that aligns low and high density points on the curve.
+        This method is adapted from the logic in plotter.html.
+        """
+        if len(x_data) < 2:
             return None
-        except:
+
+        try:
+            # The JS code assumes points are sorted by x. We sort explicitly to be robust.
+            points = sorted(list(zip(x_data, y_data)), key=lambda p: p[0])
+            if not points:
+                return None
+                
+            d_min = min(p[1] for p in points)
+
+            best_fit = {
+                "error": float('inf'),
+                "ci": None,
+                "log_h_center": None,
+                "d_min": d_min,
+                "p_low": None,
+                "p_high": None
+            }
+
+            # Define search range for the pivot's x-coordinate
+            search_start = points[0][0] - 1.0
+            search_end = points[-1][0] + 1.0
+            
+            # Iterate through potential pivot x-coordinates
+            step = 0.01
+            log_h_center = search_start
+            while log_h_center < search_end:
+                p_low = None
+                p_high = None
+                dist_low = float('inf')
+                dist_high = float('inf')
+
+                # Find the data points closest to the small and large arc radii
+                for p in points:
+                    dist = math.sqrt((p[0] - log_h_center)**2 + (p[1] - d_min)**2)
+                    
+                    if abs(dist - 0.2) < dist_low:
+                        p_low = p
+                        dist_low = abs(dist - 0.2)
+                    
+                    if abs(dist - 2.2) < dist_high:
+                        p_high = p
+                        dist_high = abs(dist - 2.2)
+
+                if p_low and p_high and p_low[0] != p_high[0]:
+                    # Check for division by zero for slope calculations
+                    if (p_low[0] - log_h_center) == 0 or (p_high[0] - log_h_center) == 0:
+                        log_h_center += step
+                        continue
+
+                    slope_low = (p_low[1] - d_min) / (p_low[0] - log_h_center)
+                    slope_high = (p_high[1] - d_min) / (p_high[0] - log_h_center)
+                    error = abs(slope_low - slope_high)
+
+                    if error < best_fit["error"]:
+                        best_fit["error"] = error
+                        best_fit["ci"] = (p_high[1] - p_low[1]) / (p_high[0] - p_low[0])
+                        best_fit["log_h_center"] = log_h_center
+                        best_fit["p_low"] = p_low
+                        best_fit["p_high"] = p_high
+                
+                log_h_center += step
+
+            return best_fit
+
+        except Exception:
             return None
 
     def calculate_fractional_gradient_point(self, x_data, y_data, avg_gradient):
@@ -158,7 +231,8 @@ class ISOAnalysisWindow:
 
         # Calculate ΔD and CI
         delta_d = point_n_density - target_density_m
-        ci = self.calculate_contrast_index(x_data, y_data, log_hm)
+        ci_result = self.calculate_contrast_index(x_data, y_data)
+        ci = ci_result['ci'] if ci_result else None
 
         # Check ISO compliance
         target_delta_d = 0.80
@@ -246,7 +320,7 @@ class ISOAnalysisWindow:
 
         # Update plot
         self.update_plot(log_hm, target_density_m, log_hn, point_n_density,
-                        base_fog, compliance, delta_d, log_hfg, density_fg, ci)
+                        base_fog, compliance, delta_d, log_hfg, density_fg, ci, ci_result)
 
     def interpolate_log_h(self, densities, log_hs, target_density):
         """Interpolate to find log_H at a given density"""
@@ -303,7 +377,8 @@ class ISOAnalysisWindow:
                 return None
 
             # Calculate CI
-            ci = self.calculate_contrast_index(x_data, y_data, log_hm)
+            ci_result = self.calculate_contrast_index(x_data, y_data)
+            ci = ci_result['ci'] if ci_result else None
             if ci is None:
                 return None
 
@@ -326,7 +401,7 @@ class ISOAnalysisWindow:
         except:
             return None
 
-    def update_plot(self, log_hm, density_m, log_hn, density_n, base_fog, compliance, delta_d, log_hfg, density_fg, ci):
+    def update_plot(self, log_hm, density_m, log_hn, density_n, base_fog, compliance, delta_d, log_hfg, density_fg, ci, ci_result):
         """Update the analysis plot with all points"""
         self.ax.clear()
 
@@ -335,58 +410,85 @@ class ISOAnalysisWindow:
                     'o-', color=self.curve_data["color"], linewidth=2,
                     markersize=6, label=self.curve_data["name"], zorder=3)
 
+        # --- CI Visualization (Arc Method) ---
+        if self.show_ci_viz.get() and ci_result and all(k in ci_result and ci_result[k] is not None for k in ['log_h_center', 'd_min', 'p_low', 'p_high']):
+            log_h_center = ci_result['log_h_center']
+            d_min = ci_result['d_min']
+            p_low = ci_result['p_low']
+            p_high = ci_result['p_high']
+
+            # Plot pivot point, p_low, and p_high
+            self.ax.plot(log_h_center, d_min, 'kx', markersize=8, label='CI Pivot', zorder=4)
+            self.ax.plot(p_low[0], p_low[1], 'mo', markersize=8, fillstyle='none', label='CI pLow/pHigh', zorder=5)
+            self.ax.plot(p_high[0], p_high[1], 'mo', markersize=8, fillstyle='none', zorder=5)
+
+            # Draw lines from pivot and the CI slope line
+            self.ax.plot([log_h_center, p_low[0]], [d_min, p_low[1]], 'm--', linewidth=1, alpha=0.7)
+            self.ax.plot([log_h_center, p_high[0]], [d_min, p_high[1]], 'm--', linewidth=1, alpha=0.7)
+            self.ax.plot([p_low[0], p_high[0]], [p_low[1], p_high[1]], 'm-', linewidth=2, label=f'CI Slope Line', zorder=4)
+
+            # Draw arcs (radii 0.2 and 2.2 -> diameters 0.4 and 4.4)
+            arc_small = Arc((log_h_center, d_min), width=0.4, height=0.4, angle=0,
+                            theta1=0, theta2=90, color='m', linestyle=':', linewidth=1.5, label='CI Arcs')
+            arc_large = Arc((log_h_center, d_min), width=4.4, height=4.4, angle=0,
+                            theta1=0, theta2=90, color='m', linestyle=':', linewidth=1.5)
+            self.ax.add_patch(arc_small)
+            self.ax.add_patch(arc_large)
+
         # Plot base + fog line
         self.ax.axhline(y=base_fog, color='gray', linestyle='--',
                        linewidth=1, label='Base + Fog', alpha=0.7)
 
-        # Plot point m (ISO method)
-        self.ax.plot(log_hm, density_m, 'ro', markersize=10,
-                    label=f'Point m (ISO)', zorder=5)
-        self.ax.annotate('m', xy=(log_hm, density_m), xytext=(10, 10),
-                        textcoords='offset points', fontsize=12, fontweight='bold',
-                        bbox=dict(boxstyle='round,pad=0.3', facecolor='red', alpha=0.7))
+        # --- ISO Speed Visualization ---
+        if self.show_iso_viz.get():
+            # Plot point m (ISO method)
+            self.ax.plot(log_hm, density_m, 'ro', markersize=10,
+                        label=f'Point m (ISO)', zorder=5)
+            self.ax.annotate('m', xy=(log_hm, density_m), xytext=(10, 10),
+                            textcoords='offset points', fontsize=12, fontweight='bold',
+                            bbox=dict(boxstyle='round,pad=0.3', facecolor='red', alpha=0.7))
 
-        # Plot point n
-        self.ax.plot(log_hn, density_n, 'bs', markersize=10,
-                    label=f'Point n', zorder=5)
-        self.ax.annotate('n', xy=(log_hn, density_n), xytext=(10, 10),
-                        textcoords='offset points', fontsize=12, fontweight='bold',
-                        bbox=dict(boxstyle='round,pad=0.3', facecolor='blue', alpha=0.7))
+            # Plot point n
+            self.ax.plot(log_hn, density_n, 'bs', markersize=10,
+                        label=f'Point n', zorder=5)
+            self.ax.annotate('n', xy=(log_hn, density_n), xytext=(10, 10),
+                            textcoords='offset points', fontsize=12, fontweight='bold',
+                            bbox=dict(boxstyle='round,pad=0.3', facecolor='blue', alpha=0.7))
 
-        # Plot fractional gradient point
-        if log_hfg and density_fg:
+            # Draw ΔD measurement line
+            self.ax.plot([log_hn, log_hn], [density_m, density_n],
+                        'g--' if compliance else 'r--', linewidth=2, alpha=0.7)
+            mid_point = (density_m + density_n) / 2
+            self.ax.annotate(f'ΔD = {delta_d:.3f}\nCI = {ci:.3f}' if ci else f'ΔD = {delta_d:.3f}',
+                            xy=(log_hn, mid_point), xytext=(15, 0), textcoords='offset points',
+                            fontsize=10, fontweight='bold',
+                            bbox=dict(boxstyle='round,pad=0.4',
+                                    facecolor='green' if compliance else 'red',
+                                    alpha=0.7, edgecolor='black'))
+
+            # Draw 1.30 log H span
+            self.ax.plot([log_hm, log_hn], [density_m, density_m],
+                        'purple', linewidth=2, alpha=0.5, linestyle=':')
+            mid_log_h = (log_hm + log_hn) / 2
+            self.ax.annotate('1.30 log H', xy=(mid_log_h, density_m),
+                            xytext=(0, -20), textcoords='offset points',
+                            fontsize=9, ha='center',
+                            bbox=dict(boxstyle='round,pad=0.3',
+                                    facecolor='purple', alpha=0.5))
+
+            # Draw tolerance band
+            target_n_density = density_m + 0.80
+            tolerance = 0.05
+            self.ax.axhspan(target_n_density - tolerance, target_n_density + tolerance,
+                           alpha=0.2, color='green', label='Target ΔD tolerance')
+
+        # --- Fractional Gradient Visualization ---
+        if self.show_fg_viz.get() and log_hfg and density_fg:
             self.ax.plot(log_hfg, density_fg, 'g^', markersize=12,
                         label=f'FG Point (0.3Ḡ)', zorder=5)
             self.ax.annotate('fg', xy=(log_hfg, density_fg), xytext=(10, -15),
                             textcoords='offset points', fontsize=12, fontweight='bold',
                             bbox=dict(boxstyle='round,pad=0.3', facecolor='green', alpha=0.7))
-
-        # Draw ΔD measurement line
-        self.ax.plot([log_hn, log_hn], [density_m, density_n],
-                    'g--' if compliance else 'r--', linewidth=2, alpha=0.7)
-        mid_point = (density_m + density_n) / 2
-        self.ax.annotate(f'ΔD = {delta_d:.3f}\nCI = {ci:.3f}' if ci else f'ΔD = {delta_d:.3f}',
-                        xy=(log_hn, mid_point), xytext=(15, 0), textcoords='offset points',
-                        fontsize=10, fontweight='bold',
-                        bbox=dict(boxstyle='round,pad=0.4',
-                                facecolor='green' if compliance else 'red',
-                                alpha=0.7, edgecolor='black'))
-
-        # Draw 1.30 log H span
-        self.ax.plot([log_hm, log_hn], [density_m, density_m],
-                    'purple', linewidth=2, alpha=0.5, linestyle=':')
-        mid_log_h = (log_hm + log_hn) / 2
-        self.ax.annotate('1.30 log H', xy=(mid_log_h, density_m),
-                        xytext=(0, -20), textcoords='offset points',
-                        fontsize=9, ha='center',
-                        bbox=dict(boxstyle='round,pad=0.3',
-                                facecolor='purple', alpha=0.5))
-
-        # Draw tolerance band
-        target_n_density = density_m + 0.80
-        tolerance = 0.05
-        self.ax.axhspan(target_n_density - tolerance, target_n_density + tolerance,
-                       alpha=0.2, color='green', label='Target ΔD tolerance')
 
         self.ax.set_xlabel("Log Exposure (log H)", fontsize=11)
         self.ax.set_ylabel("Density (D)", fontsize=11)
@@ -395,6 +497,138 @@ class ISOAnalysisWindow:
         self.ax.grid(True, alpha=0.3)
         self.ax.legend(loc='best', fontsize=8)
 
+        self.canvas.draw()
+
+
+class QuadrantAnalysisWindow:
+    """Window for 4-quadrant tonal reproduction analysis"""
+    def __init__(self, parent, curve_data, app_instance):
+        self.window = tk.Toplevel(parent)
+        self.window.title(f"Quadrant Analysis - {curve_data['name']}")
+        self.window.geometry("1000x850")
+
+        self.curve_data = curve_data
+        self.app = app_instance
+
+        # --- Parameters ---
+        self.paper_ler = tk.DoubleVar(value=1.05)
+        self.scene_lsbr = tk.DoubleVar(value=3.0) # 10 stops
+        self.flare = tk.DoubleVar(value=0.4)
+
+        # --- Main Layout ---
+        main_frame = tk.Frame(self.window)
+        main_frame.pack(fill=tk.BOTH, expand=True, padx=10, pady=10)
+
+        param_frame = tk.LabelFrame(main_frame, text="Analysis Parameters", padx=10, pady=10)
+        param_frame.pack(fill=tk.X, pady=(0, 10))
+
+        tk.Label(param_frame, text="Paper LER:").grid(row=0, column=0, sticky="w", padx=5, pady=2)
+        tk.Spinbox(param_frame, from_=0.5, to=2.0, increment=0.01, textvariable=self.paper_ler, width=8, format="%.2f").grid(row=0, column=1, sticky="w", padx=5, pady=2)
+        
+        tk.Label(param_frame, text="Scene LSBR (stops):").grid(row=0, column=2, sticky="w", padx=15, pady=2)
+        tk.Spinbox(param_frame, from_=2, to=15, increment=0.1, textvariable=self.scene_lsbr, width=8, format="%.1f").grid(row=0, column=3, sticky="w", padx=5, pady=2)
+
+        tk.Label(param_frame, text="Flare (log H):").grid(row=0, column=4, sticky="w", padx=15, pady=2)
+        tk.Spinbox(param_frame, from_=0.0, to=1.0, increment=0.01, textvariable=self.flare, width=8, format="%.2f").grid(row=0, column=5, sticky="w", padx=5, pady=2)
+
+        redraw_btn = tk.Button(param_frame, text="Redraw Plot", command=self.run_analysis, bg="#4a90d9", fg="white")
+        redraw_btn.grid(row=0, column=6, padx=20)
+
+        # --- Plot ---
+        plot_frame = tk.Frame(main_frame)
+        plot_frame.pack(fill=tk.BOTH, expand=True)
+        self.fig, self.axes = plt.subplots(2, 2, figsize=(9, 9))
+        self.canvas = FigureCanvasTkAgg(self.fig, master=plot_frame)
+        self.canvas.get_tk_widget().pack(fill=tk.BOTH, expand=True)
+
+        self.run_analysis()
+
+    def _linspace(self, start, stop, num):
+        if num < 2: return [start] if num == 1 else []
+        step = (stop - start) / (num - 1)
+        return [start + i * step for i in range(num)]
+
+    def run_analysis(self):
+        self.draw_plot(self.paper_ler.get(), self.scene_lsbr.get(), self.flare.get())
+
+    def draw_plot(self, paper_ler, scene_lsbr, flare):
+        for ax_row in self.axes:
+            for ax in ax_row:
+                ax.clear()
+
+        x_film, y_film = self.curve_data["x"], self.curve_data["y"]
+        if len(x_film) < 2: return
+
+        # --- Calculations ---
+        d_min = min(y_film)
+        d_max = max(y_film)
+        
+        # Define useful negative density range based on paper
+        nd_start = d_min + 0.1
+        nd_end = nd_start + paper_ler
+        
+        # Find corresponding exposure points on film
+        log_h_start = self.app.interpolate_log_h(y_film, x_film, nd_start)
+        log_h_end = self.app.interpolate_log_h(y_film, x_film, nd_end)
+
+        if log_h_start is None or log_h_end is None:
+            messagebox.showwarning("Warning", "The curve does not fully cover the density range required by the selected Paper LER. Results may be inaccurate.")
+            log_h_start = log_h_start or min(x_film)
+            log_h_end = log_h_end or max(x_film)
+
+        film_log_h_range = log_h_end - log_h_start
+
+        # --- Q1: Film Curve (Top Right) ---
+        ax1 = self.axes[0, 1]
+        ax1.plot(x_film, y_film, 'k-')
+        ax1.set_title("I: Film Characteristic")
+        ax1.set_xlabel("Log Exposure (Log H)")
+        ax1.set_ylabel("Negative Density")
+        ax1.grid(True, alpha=0.5)
+        ax1.axvspan(log_h_start, log_h_end, color='green', alpha=0.1, label='Useful Range')
+
+        # --- Q2: Paper Curve (Top Left) ---
+        ax2 = self.axes[0, 0]
+        neg_d_axis = self._linspace(d_min, d_max, 100)
+        print_d_min, print_d_max = 0.05, 1.8
+        paper_curve = [print_d_max - (d - nd_start) * (print_d_max - print_d_min) / paper_ler for d in neg_d_axis]
+        paper_curve = [max(print_d_min, min(print_d_max, d)) for d in paper_curve] # Clamp values
+        ax2.plot(neg_d_axis, paper_curve, 'k-')
+        ax2.set_title("II: Paper Characteristic")
+        ax2.set_xlabel("Negative Density")
+        ax2.set_ylabel("Print Reflection Density")
+        ax2.invert_xaxis()
+        ax2.grid(True, alpha=0.5)
+
+        # --- Q3: Scene & Flare (Bottom Left) ---
+        ax3 = self.axes[1, 0]
+        scene_axis = self._linspace(0, scene_lsbr, 100)
+        # Simple flare model: compresses the range
+        effective_film_range = film_log_h_range - flare
+        log_h_on_film = [log_h_start + (s / scene_lsbr) * effective_film_range for s in scene_axis]
+        ax3.plot(scene_axis, log_h_on_film, 'k-')
+        ax3.set_title("III: Scene & Flare")
+        ax3.set_xlabel("Log Scene Luminance")
+        ax3.set_ylabel("Log Exposure (Log H)")
+        ax3.invert_xaxis()
+        ax3.invert_yaxis()
+        ax3.grid(True, alpha=0.5)
+
+        # --- Q4: Tone Reproduction (Bottom Right) ---
+        ax4 = self.axes[1, 1]
+        final_print_densities = []
+        for log_h in log_h_on_film:
+            neg_d = self.app.interpolate_density(x_film, y_film, log_h)
+            if neg_d is None: neg_d = d_min
+            print_d = print_d_max - (neg_d - nd_start) * (print_d_max - print_d_min) / paper_ler
+            final_print_densities.append(max(print_d_min, min(print_d_max, print_d)))
+        ax4.plot(scene_axis, final_print_densities, 'k-')
+        ax4.set_title("IV: Final Tone Reproduction")
+        ax4.set_xlabel("Log Scene Luminance")
+        ax4.set_ylabel("Print Reflection Density")
+        ax4.grid(True, alpha=0.5)
+
+        self.fig.tight_layout()
         self.canvas.draw()
 
 
@@ -466,6 +700,7 @@ class CurveControlFrame(tk.Frame):
         buttons_frame.grid_columnconfigure(0, weight=1)
         buttons_frame.grid_columnconfigure(1, weight=1)
         buttons_frame.grid_columnconfigure(2, weight=1)
+        buttons_frame.grid_columnconfigure(3, weight=1)
 
         color_button = tk.Button(buttons_frame, text="Color", command=self.change_color)
         color_button.grid(row=0, column=0, sticky="ew", padx=2)
@@ -479,6 +714,10 @@ class CurveControlFrame(tk.Frame):
         iso_button = tk.Button(buttons_frame, text="Analysis", command=self.open_iso_analysis,
                               bg="#4a90d9", fg="white", font=("Helvetica", 8, "bold"))
         iso_button.grid(row=0, column=2, sticky="ew", padx=2)
+
+        quad_button = tk.Button(buttons_frame, text="Quadrant", command=self.open_quadrant_analysis,
+                               bg="#f39c12", fg="white", font=("Helvetica", 8, "bold"))
+        quad_button.grid(row=0, column=3, sticky="ew", padx=2)
 
     def update_ref_button_visibility(self):
         """Show/hide reference button based on mode"""
@@ -533,6 +772,10 @@ class CurveControlFrame(tk.Frame):
 
         tk.Button(dialog, text="Set as Reference", command=confirm,
                  bg="#2ecc71", fg="white", font=("Helvetica", 10, "bold")).pack(pady=10)
+
+    def open_quadrant_analysis(self):
+        """Open 4-quadrant analysis window"""
+        QuadrantAnalysisWindow(self.app.window, self.curve_data, self.app)
 
     def open_iso_analysis(self):
         """Open analysis window"""
