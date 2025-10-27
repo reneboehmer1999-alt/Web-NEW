@@ -56,12 +56,10 @@ class ISOAnalysisWindow:
             ("ISO Compliance:", "compliance"),
             ("", "spacer1"),
             ("Fractional Gradient Point (0.3Ḡ):", "fg_point"),
-            ("Log Hm (ISO method):", "log_hm"),
-            ("Log Hfg (Fractional Gradient):", "log_hfg"),
+            ("Log Hm (Point m):", "log_hm"),
+            ("Log Hfg (FG Point):", "log_hfg"),
             ("", "spacer2"),
-            ("ISO Method Speed:", "iso_speed"),
-            ("Delta X Corrected Speed:", "deltax_speed"),
-            ("Relative Speed:", "relative_speed")
+            ("Effective Film Speed:", "effective_speed")
         ]
 
         for label_text, key in metrics:
@@ -172,32 +170,64 @@ class ISOAnalysisWindow:
         # Calculate Delta X
         delta_x = self.calculate_delta_x(delta_d)
 
-        # Calculate speeds
-        hm = 10 ** log_hm
-        iso_speed_value = 0.80 / hm
-        iso_speed_rounded = self.round_to_iso_speed(log_hm)
+        # Calculate effective film speed based on mode
+        mode = self.app.exposure_mode.get()
+        effective_speed_text = ""
 
-        # Delta X corrected speed
-        if log_hfg is not None:
-            hfg = 10 ** log_hfg
-            deltax_speed_value = 0.80 / hfg
-            deltax_speed_rounded = self.round_to_iso_speed(log_hfg)
-        else:
-            # Fallback: use Delta X calculation
-            hfg_calc = hm / (10 ** delta_x)
-            deltax_speed_value = 0.80 / hfg_calc
-            deltax_speed_rounded = self.round_to_iso_speed(math.log10(hfg_calc))
-            log_hfg = math.log10(hfg_calc)
-            density_fg = target_density_m
+        if mode == "absolute":
+            # Absolute mode: Calculate speed directly from actual exposure
+            # Use FG point or Delta X corrected point
+            if log_hfg is not None:
+                hfg = 10 ** log_hfg  # Convert back to lux-seconds
+                # Find ISO-compliant speed from lookup table
+                effective_speed = self.round_to_iso_speed(log_hfg)
+                effective_speed_text = f"{effective_speed} (from FG point at {hfg:.3f} lxs)"
+            else:
+                # Fallback: use Delta X calculation
+                hm = 10 ** log_hm
+                hfg_calc = hm / (10 ** delta_x)
+                effective_speed = self.round_to_iso_speed(math.log10(hfg_calc))
+                effective_speed_text = f"{effective_speed} (from ΔX at {hfg_calc:.3f} lxs)"
+                log_hfg = math.log10(hfg_calc)
+                density_fg = target_density_m
 
-        # Relative speed (if reference curve is set)
-        relative_speed_text = "N/A (Set reference curve)"
-        if hasattr(self.app, 'reference_curve') and self.app.reference_curve:
-            if hasattr(self.app, 'reference_iso_speed') and self.app.reference_iso_speed:
-                ref_speed = self.app.reference_iso_speed
-                # Calculate relative speed based on Delta X corrected values
-                relative_speed = deltax_speed_rounded
-                relative_speed_text = f"ISO {relative_speed}"
+        else:  # relative mode
+            # Relative mode: Calculate speed relative to reference curve
+            if hasattr(self.app, 'reference_curve') and self.app.reference_curve:
+                if hasattr(self.app, 'reference_iso_speed') and self.app.reference_iso_speed:
+                    ref_speed = self.app.reference_iso_speed
+                    ref_curve = self.app.reference_curve
+
+                    # Calculate exposure difference between this curve and reference
+                    # at the FG points (or point m if FG not available)
+                    ref_log_hfg = self.get_fg_point_from_curve(ref_curve)
+                    if ref_log_hfg is None:
+                        ref_log_hm = self.get_point_m_from_curve(ref_curve)
+                        ref_log_hfg = ref_log_hm
+
+                    current_fg = log_hfg if log_hfg is not None else log_hm
+
+                    # Calculate exposure difference in stops
+                    exposure_diff = current_fg - ref_log_hfg
+                    # Each 0.3 log H = 1 stop, or use the actual difference
+                    stops_difference = exposure_diff / 0.3
+
+                    # Calculate effective speed
+                    # If current curve requires more exposure, speed is lower
+                    effective_speed_value = ref_speed / (2 ** stops_difference)
+                    effective_speed = self.round_to_speed_value(effective_speed_value)
+                    effective_speed_text = f"{effective_speed} (ref: {ref_speed}, Δ{stops_difference:+.2f} stops)"
+
+                    # Use Delta X if FG point not found
+                    if log_hfg is None:
+                        hm = 10 ** log_hm
+                        hfg_calc = hm / (10 ** delta_x)
+                        log_hfg = math.log10(hfg_calc)
+                        density_fg = target_density_m
+                else:
+                    effective_speed_text = "Reference curve has no box speed set"
+            else:
+                effective_speed_text = "N/A (Set reference curve in Relative mode)"
 
         # Update result labels
         self.result_labels["ci"].config(text=f"{ci:.3f}" if ci else "N/A")
@@ -212,11 +242,7 @@ class ISOAnalysisWindow:
             text=f"Log H = {log_hfg:.3f}, D = {density_fg:.3f}" if log_hfg else "Could not determine")
         self.result_labels["log_hm"].config(text=f"{log_hm:.3f}")
         self.result_labels["log_hfg"].config(text=f"{log_hfg:.3f}" if log_hfg else "N/A")
-        self.result_labels["iso_speed"].config(
-            text=f"ISO {iso_speed_rounded} (calculated: {iso_speed_value:.1f})")
-        self.result_labels["deltax_speed"].config(
-            text=f"ISO {deltax_speed_rounded} (ΔX = {delta_x:.3f})")
-        self.result_labels["relative_speed"].config(text=relative_speed_text)
+        self.result_labels["effective_speed"].config(text=effective_speed_text)
 
         # Update plot
         self.update_plot(log_hm, target_density_m, log_hn, point_n_density,
@@ -255,6 +281,50 @@ class ISOAnalysisWindow:
         calculated_speed = 0.80 / hm
         closest = min(iso_speeds, key=lambda x: abs(x - calculated_speed))
         return closest
+
+    def round_to_speed_value(self, speed_value):
+        """Round a calculated speed value to nearest standard ISO speed"""
+        iso_speeds = [12, 16, 20, 25, 32, 40, 50, 64, 80, 100, 125, 160, 200,
+                     250, 320, 400, 500, 640, 800, 1000, 1250, 1600, 2000, 2500, 3200]
+        closest = min(iso_speeds, key=lambda x: abs(x - speed_value))
+        return closest
+
+    def get_fg_point_from_curve(self, curve):
+        """Get FG point log H from a curve"""
+        try:
+            x_data = curve["x"]
+            y_data = curve["y"]
+            base_fog = min(y_data) if y_data else 0.10
+
+            # Find point m
+            target_density_m = base_fog + 0.10
+            log_hm = self.interpolate_log_h(y_data, x_data, target_density_m)
+            if log_hm is None:
+                return None
+
+            # Calculate CI
+            ci = self.calculate_contrast_index(x_data, y_data, log_hm)
+            if ci is None:
+                return None
+
+            # Find FG point
+            log_hfg, _ = self.calculate_fractional_gradient_point(x_data, y_data, ci)
+            return log_hfg
+        except:
+            return None
+
+    def get_point_m_from_curve(self, curve):
+        """Get point m log H from a curve"""
+        try:
+            x_data = curve["x"]
+            y_data = curve["y"]
+            base_fog = min(y_data) if y_data else 0.10
+
+            target_density_m = base_fog + 0.10
+            log_hm = self.interpolate_log_h(y_data, x_data, target_density_m)
+            return log_hm
+        except:
+            return None
 
     def update_plot(self, log_hm, density_m, log_hn, density_n, base_fog, compliance, delta_d, log_hfg, density_fg, ci):
         """Update the analysis plot with all points"""
@@ -412,7 +482,7 @@ class CurveControlFrame(tk.Frame):
 
     def update_ref_button_visibility(self):
         """Show/hide reference button based on mode"""
-        if self.app.speed_mode.get() == "relative":
+        if self.app.exposure_mode.get() == "relative":
             self.ref_button.grid()
         else:
             self.ref_button.grid_remove()
@@ -520,8 +590,8 @@ class SensitometricPlotter:
         self.sidebar_visible = True
         self.show_markers = tk.BooleanVar(value=True)
 
-        # Speed calculation mode
-        self.speed_mode = tk.StringVar(value="relative")
+        # Exposure input mode (absolute = lxs, relative = relative steps)
+        self.exposure_mode = tk.StringVar(value="relative")
 
         # Reference curve for relative speed calculations
         self.reference_curve = None
@@ -561,17 +631,17 @@ class SensitometricPlotter:
         settings_menu = tk.Menu(menubar, tearoff=0)
         menubar.add_cascade(label="Settings", menu=settings_menu)
 
-        # Mode submenu
+        # Exposure Mode submenu
         mode_menu = tk.Menu(settings_menu, tearoff=0)
-        settings_menu.add_cascade(label="Speed Calculation Mode", menu=mode_menu)
+        settings_menu.add_cascade(label="Exposure Input Mode", menu=mode_menu)
         mode_menu.add_radiobutton(
-            label="Relative (Set reference curve)",
-            variable=self.speed_mode,
+            label="Relative (Relative exposure steps)",
+            variable=self.exposure_mode,
             value="relative",
             command=self.on_mode_change_event)
         mode_menu.add_radiobutton(
-            label="Absolute (Direct from exposure)",
-            variable=self.speed_mode,
+            label="Absolute (Actual lux-seconds)",
+            variable=self.exposure_mode,
             value="absolute",
             command=self.on_mode_change_event)
 
@@ -598,15 +668,19 @@ class SensitometricPlotter:
         data_frame = tk.LabelFrame(top_controls_frame, text="New Curve Data", padx=10, pady=10)
         data_frame.pack(side=tk.LEFT, fill=tk.X, expand=True)
 
-        self.x_label = tk.Label(data_frame, text="X-Axis Values:")
-        self.x_label.grid(row=0, column=0, sticky="w")
-        self.x_entry = tk.Entry(data_frame, width=50)
-        self.x_entry.grid(row=1, column=0, pady=2, padx=5)
+        # Mode indicator label
+        self.mode_indicator = tk.Label(data_frame, text="", font=("Helvetica", 9, "italic"), fg="blue")
+        self.mode_indicator.grid(row=0, column=0, columnspan=2, sticky="w", pady=(0, 5))
 
-        self.y_label = tk.Label(data_frame, text="Y-Axis Values:")
-        self.y_label.grid(row=0, column=1, sticky="w", padx=10)
+        self.x_label = tk.Label(data_frame, text="X-Axis Values:")
+        self.x_label.grid(row=1, column=0, sticky="w")
+        self.x_entry = tk.Entry(data_frame, width=50)
+        self.x_entry.grid(row=2, column=0, pady=2, padx=5)
+
+        self.y_label = tk.Label(data_frame, text="Y-Axis Values (Density):")
+        self.y_label.grid(row=1, column=1, sticky="w", padx=10)
         self.y_entry = tk.Entry(data_frame, width=50)
-        self.y_entry.grid(row=1, column=1, pady=2, padx=5)
+        self.y_entry.grid(row=2, column=1, pady=2, padx=5)
 
         add_button = tk.Button(top_controls_frame, text="Add Curve", font=("Helvetica", 12, "bold"), command=self.add_curve)
         add_button.pack(side=tk.RIGHT, padx=10, ipady=10)
@@ -669,22 +743,48 @@ class SensitometricPlotter:
         self.annotation = None
         self.canvas_widget.mpl_connect('motion_notify_event', self.on_hover)
 
-        self.on_plot_mode_change()
+        # Initialize UI state
+        self.on_mode_change_event()  # Set up exposure mode UI
+        self.on_plot_mode_change()   # Set up plot
 
     def on_mode_change_event(self):
-        """Called when speed calculation mode changes"""
+        """Called when exposure input mode changes"""
+        mode = self.exposure_mode.get()
+
+        # Update input labels based on mode
+        if mode == "absolute":
+            self.x_label.config(text="X: Exposure (lux-seconds):")
+            self.mode_indicator.config(text="Mode: Absolute - Enter actual exposure in lux-seconds")
+            # Clear reference when switching to absolute
+            self.reference_curve = None
+            self.reference_iso_speed = None
+        else:  # relative
+            self.x_label.config(text="X: Relative Exposure Steps:")
+            self.mode_indicator.config(text="Mode: Relative - Set a reference curve with box speed")
+
+        # Update sample data
+        self.update_sample_data()
+
         # Update all curve control frames to show/hide reference button
         for widget in self.scrollable_frame.winfo_children():
             if isinstance(widget, CurveControlFrame):
                 widget.update_ref_button_visibility()
+                widget.update_ref_indicator()
 
-        # Clear reference if switching to absolute mode
-        if self.speed_mode.get() == "absolute":
-            self.reference_curve = None
-            self.reference_iso_speed = None
-            for widget in self.scrollable_frame.winfo_children():
-                if isinstance(widget, CurveControlFrame):
-                    widget.update_ref_indicator()
+    def update_sample_data(self):
+        """Update sample data in entry fields based on current mode"""
+        mode = self.exposure_mode.get()
+        self.x_entry.delete(0, tk.END)
+        self.y_entry.delete(0, tk.END)
+
+        if mode == "absolute":
+            # Sample data with actual lux-seconds
+            self.x_entry.insert(0, "0.01, 0.1, 1, 10, 100, 1000")
+            self.y_entry.insert(0, "0.10, 0.15, 0.45, 1.25, 2.05, 2.45")
+        else:  # relative
+            # Sample data with relative steps
+            self.x_entry.insert(0, "1, 2, 3, 4, 5, 6")
+            self.y_entry.insert(0, "0.10, 0.15, 0.45, 1.25, 2.05, 2.45")
 
     def on_hover(self, event):
         """Show coordinates when hovering over plot"""
@@ -855,21 +955,8 @@ class SensitometricPlotter:
             messagebox.showerror("Import Error", f"Could not parse the file. Ensure it is a valid curve file.\n\nDetails: {e}")
 
     def on_plot_mode_change(self):
-        mode = self.plot_mode.get()
-        self.x_entry.delete(0, tk.END)
-        self.y_entry.delete(0, tk.END)
-
-        if mode == "log_paper":
-            self.x_label.config(text="X: Exposure (lxs)")
-            self.y_label.config(text="Y: Opacity (1/T)")
-            self.x_entry.insert(0, "0.01, 0.1, 1, 10, 100, 1000")
-            self.y_entry.insert(0, "1.26, 1.41, 2.82, 17.78, 112.2, 281.8")
-        else: # linear_paper
-            self.x_label.config(text="X: Log Exposure (log H)")
-            self.y_label.config(text="Y: Density (D)")
-            self.x_entry.insert(0, "-2, -1, 0, 1, 2, 3")
-            self.y_entry.insert(0, "0.10, 0.15, 0.45, 1.25, 2.05, 2.45")
-
+        """Called when plot visualization mode changes (linear vs log-log)"""
+        # Just redraw the plot - data entry is controlled by exposure_mode
         self.redraw_plot()
 
     def add_curve(self):
@@ -883,25 +970,31 @@ class SensitometricPlotter:
             messagebox.showerror("Data Mismatch", "The number of X and Y data points must be the same.")
             return
 
+        exposure_mode = self.exposure_mode.get()
         x_data_log_h, y_data_density = [], []
-        mode = self.plot_mode.get()
 
-        if mode == "log_paper":
-            if any(val <= 0 for val in x_input) or any(val <= 0 for val in y_input):
-                messagebox.showerror("Math Error", "Exposure and Opacity values must be > 0 for this mode.")
+        # Process X data based on exposure mode
+        if exposure_mode == "absolute":
+            # Absolute mode: X values are in lux-seconds, convert to log H
+            if any(val <= 0 for val in x_input):
+                messagebox.showerror("Input Error", "Exposure values must be > 0 in absolute mode.")
                 return
             x_data_log_h = [math.log10(val) for val in x_input]
-            y_data_density = [math.log10(val) for val in y_input]
-        else:  # linear_paper
+        else:  # relative
+            # Relative mode: X values are relative exposure steps (unitless)
+            # Just use as-is for log H scale
             x_data_log_h = x_input
-            y_data_density = y_input
+
+        # Y data is always density
+        y_data_density = y_input
 
         new_curve = {
             "name": f"Curve {self.next_curve_num}",
             "x": x_data_log_h,
             "y": y_data_density,
             "color": f"C{len(self.curves) % 10}",
-            "linestyle": "solid"
+            "linestyle": "solid",
+            "exposure_mode": exposure_mode  # Store mode with curve
         }
         self.curves.append(new_curve)
         self.next_curve_num += 1
