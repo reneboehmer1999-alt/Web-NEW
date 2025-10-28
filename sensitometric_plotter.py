@@ -851,6 +851,289 @@ class CurveControlFrame(tk.Frame):
             self.app.redraw_plot()
             self.app.window.after(50, self.app.update_scroll_region)
 
+
+class QuadrantSystemWindow:
+    """Window for the Quadrant System (Jones Diagram)"""
+    def __init__(self, parent, app_instance):
+        self.window = tk.Toplevel(parent)
+        self.window.title("Quadrant System - Photographic Reproduction")
+        self.window.geometry("1200x900")
+
+        self.app = app_instance
+
+        # Parameters with default values
+        self.flare = tk.DoubleVar(value=4.0)  # 4% flare
+        self.k_value = tk.DoubleVar(value=12.5)  # Standard K for reflected light meter
+        self.scene_lum_range = tk.DoubleVar(value=6.6)  # Scene luminance range in log units
+        self.exposure_compensation = tk.DoubleVar(value=0)  # in stops
+
+        # Create UI
+        self.create_ui()
+
+    def create_ui(self):
+        # Control panel
+        control_frame = tk.Frame(self.window)
+        control_frame.pack(side=tk.TOP, fill=tk.X, padx=10, pady=10)
+
+        # Parameters
+        tk.Label(control_frame, text="Flare (%):").grid(row=0, column=0, sticky="e", padx=5)
+        tk.Spinbox(control_frame, from_=0, to=20, increment=0.5, textvariable=self.flare,
+                  width=8, format="%.1f").grid(row=0, column=1, sticky="w")
+
+        tk.Label(control_frame, text="K Value:").grid(row=0, column=2, sticky="e", padx=5)
+        tk.Spinbox(control_frame, from_=10, to=15, increment=0.1, textvariable=self.k_value,
+                  width=8, format="%.1f").grid(row=0, column=3, sticky="w")
+
+        tk.Label(control_frame, text="Scene Range (log):").grid(row=1, column=0, sticky="e", padx=5)
+        tk.Scale(control_frame, from_=2, to=10, resolution=0.1, orient=tk.HORIZONTAL,
+                variable=self.scene_lum_range, length=150).grid(row=1, column=1, sticky="w")
+
+        tk.Label(control_frame, text="Exposure Comp (stops):").grid(row=1, column=2, sticky="e", padx=5)
+        tk.Scale(control_frame, from_=-3, to=3, resolution=0.1, orient=tk.HORIZONTAL,
+                variable=self.exposure_compensation, length=150).grid(row=1, column=3, sticky="w")
+
+        # Curve selection
+        select_frame = tk.LabelFrame(control_frame, text="Selected Curves", padx=10, pady=5)
+        select_frame.grid(row=2, column=0, columnspan=4, sticky="ew", pady=10)
+
+        self.film_label = tk.Label(select_frame, text="Film: None", fg="blue")
+        self.film_label.grid(row=0, column=0, padx=10)
+
+        self.paper_label = tk.Label(select_frame, text="Paper: None", fg="green")
+        self.paper_label.grid(row=0, column=1, padx=10)
+
+        # Redraw button
+        tk.Button(control_frame, text="Redraw Plot", command=self.redraw_quadrant,
+                 bg="#4a90d9", fg="white", font=("Helvetica", 10, "bold")).grid(row=3, column=0, columnspan=4, pady=10)
+
+        # Plot area
+        self.fig, self.axes = plt.subplots(2, 2, figsize=(12, 9))
+        self.canvas = FigureCanvasTkAgg(self.fig, master=self.window)
+        self.canvas.get_tk_widget().pack(fill=tk.BOTH, expand=True)
+
+        # Update curve labels
+        self.update_curve_labels()
+
+        # Initial plot
+        self.redraw_quadrant()
+
+    def update_curve_labels(self):
+        """Update the labels showing selected curves"""
+        if self.app.selected_film_curve:
+            self.film_label.config(text=f"Film: {self.app.selected_film_curve['name']}")
+        else:
+            self.film_label.config(text="Film: None selected")
+
+        if self.app.selected_paper_curve:
+            self.paper_label.config(text=f"Paper: {self.app.selected_paper_curve['name']}")
+        else:
+            self.paper_label.config(text="Paper: None selected")
+
+    def redraw_quadrant(self):
+        """Redraw the complete quadrant system"""
+        # Clear all axes
+        for ax in self.axes.flat:
+            ax.clear()
+
+        # Update labels
+        self.update_curve_labels()
+
+        # Check if we have the required curves
+        if not self.app.selected_film_curve:
+            self.axes[0, 0].text(0.5, 0.5, "No film curve selected\nSelect a curve in Film tab",
+                                ha='center', va='center', fontsize=12)
+            self.canvas.draw()
+            return
+
+        if not self.app.selected_paper_curve:
+            self.axes[0, 0].text(0.5, 0.5, "No paper curve selected\nSelect a curve in Paper tab",
+                                ha='center', va='center', fontsize=12)
+            self.canvas.draw()
+            return
+
+        # Get parameters
+        flare_pct = self.flare.get() / 100.0
+        scene_range = self.scene_lum_range.get()
+        exp_comp = self.exposure_compensation.get()
+
+        # Define scene luminance range (log scale)
+        scene_log_lum = np.linspace(0, scene_range, 100)
+
+        # QUADRANT 1 (Top-Left): Scene Luminance → Camera Exposure (with flare)
+        exposure_log = scene_log_lum * (1 - flare_pct) + exp_comp * 0.3
+
+        ax1 = self.axes[0, 0]
+        ax1.plot(scene_log_lum, exposure_log, 'b-', linewidth=2, label='Flare + Exposure')
+        ax1.set_xlabel("Log Scene Luminance", fontsize=10)
+        ax1.set_ylabel("Log Camera Exposure", fontsize=10)
+        ax1.set_title("Q1: Scene → Exposure (with Flare)", fontweight='bold')
+        ax1.grid(True, alpha=0.3)
+        ax1.legend()
+
+        # QUADRANT 2 (Top-Right): Camera Exposure → Film Density
+        film_curve = self.app.selected_film_curve
+        film_x = np.array(film_curve['x'])
+        film_y = np.array(film_curve['y'])
+
+        # Interpolate film response
+        film_density = np.interp(exposure_log, film_x, film_y, left=film_y[0], right=film_y[-1])
+
+        ax2 = self.axes[0, 1]
+        ax2.plot(exposure_log, film_density, 'r-', linewidth=2, label=film_curve['name'])
+        ax2.plot(film_x, film_y, 'ro', markersize=4, alpha=0.5)
+        ax2.set_xlabel("Log Camera Exposure", fontsize=10)
+        ax2.set_ylabel("Film Density", fontsize=10)
+        ax2.set_title("Q2: Exposure → Film Density", fontweight='bold')
+        ax2.grid(True, alpha=0.3)
+        ax2.legend()
+
+        # QUADRANT 3 (Bottom-Right): Film Density → Paper Exposure (Transfer)
+        ax3 = self.axes[1, 1]
+        ax3.plot(film_density, film_density, 'g--', linewidth=2, label='Transfer (45° line)')
+        ax3.set_xlabel("Film Density (Negative)", fontsize=10)
+        ax3.set_ylabel("Paper Log Exposure", fontsize=10)
+        ax3.set_title("Q3: Film Density → Paper Exposure", fontweight='bold')
+        ax3.grid(True, alpha=0.3)
+        ax3.legend()
+
+        # QUADRANT 4 (Bottom-Left): Paper Exposure → Print Density
+        paper_curve = self.app.selected_paper_curve
+        paper_x = np.array(paper_curve['x'])
+        paper_y = np.array(paper_curve['y'])
+
+        # Interpolate paper response
+        print_density = np.interp(film_density, paper_x, paper_y, left=paper_y[0], right=paper_y[-1])
+
+        ax4 = self.axes[1, 0]
+        ax4.plot(print_density, film_density, 'm-', linewidth=2, label=paper_curve['name'])
+        ax4.plot(paper_y, paper_x, 'mo', markersize=4, alpha=0.5)
+        ax4.set_xlabel("Print Reflection Density", fontsize=10)
+        ax4.set_ylabel("Paper Log Exposure", fontsize=10)
+        ax4.set_title("Q4: Paper Exposure → Print Density", fontweight='bold')
+        ax4.grid(True, alpha=0.3)
+        ax4.legend()
+
+        # Add overall title
+        self.fig.suptitle("Quadrant System - Complete Photographic Reproduction Chain",
+                         fontsize=14, fontweight='bold')
+
+        plt.tight_layout()
+        self.canvas.draw()
+
+
+class PaperCurveControlFrame(tk.Frame):
+    """A custom widget in the sidebar to control a single paper curve."""
+    def __init__(self, master, curve_data, app_instance):
+        super().__init__(master, bd=2, relief=tk.GROOVE)
+        self.pack(fill=tk.BOTH, expand=True, pady=5, padx=5)
+
+        self.curve_data = curve_data
+        self.app = app_instance
+
+        # Configure grid
+        self.grid_columnconfigure(0, weight=1)
+        self.grid_rowconfigure(1, weight=0)
+
+        # Header frame
+        header_frame = tk.Frame(self)
+        header_frame.grid(row=0, column=0, sticky="ew", padx=5, pady=5)
+        header_frame.grid_columnconfigure(1, weight=1)
+
+        self.toggle_button = ttk.Button(header_frame, text="▶", width=3, command=self.toggle_details)
+        self.toggle_button.grid(row=0, column=0)
+
+        self.name_var = tk.StringVar(value=self.curve_data["name"])
+        self.name_entry = tk.Entry(header_frame, textvariable=self.name_var, font=("Helvetica", 10, "bold"))
+        self.name_entry.grid(row=0, column=1, sticky="ew", padx=5)
+        self.name_var.trace_add("write", self.update_curve)
+
+        # Selection checkbox for quadrant system
+        self.selected_var = tk.BooleanVar(value=False)
+        select_cb = tk.Checkbutton(header_frame, variable=self.selected_var, command=self.on_select)
+        select_cb.grid(row=0, column=2, padx=2)
+
+        delete_button = tk.Button(header_frame, text="X", fg="red", command=self.delete_curve, width=3)
+        delete_button.grid(row=0, column=3, padx=2)
+
+        # Details frame
+        self.details_frame = tk.Frame(self)
+        self.details_frame.grid_columnconfigure(0, weight=1)
+
+        tk.Label(self.details_frame, text="X Data (Log Exposure):").grid(row=0, column=0, sticky="w", padx=5, pady=(5,0))
+        self.x_data_text = tk.Text(self.details_frame, height=3, wrap=tk.WORD)
+        self.x_data_text.insert("1.0", ", ".join(map(str, self.curve_data["x"])))
+        self.x_data_text.grid(row=1, column=0, sticky="ew", padx=5, pady=2)
+        self.x_data_text.bind("<KeyRelease>", self.update_curve)
+
+        tk.Label(self.details_frame, text="Y Data (Reflection Density):").grid(row=2, column=0, sticky="w", padx=5, pady=(5,0))
+        self.y_data_text = tk.Text(self.details_frame, height=3, wrap=tk.WORD)
+        self.y_data_text.insert("1.0", ", ".join(map(str, self.curve_data["y"])))
+        self.y_data_text.grid(row=3, column=0, sticky="ew", padx=5, pady=2)
+        self.y_data_text.bind("<KeyRelease>", self.update_curve)
+
+        # Style controls
+        style_frame = tk.Frame(self.details_frame)
+        style_frame.grid(row=4, column=0, sticky="ew", padx=5, pady=5)
+        style_frame.grid_columnconfigure(1, weight=1)
+
+        tk.Label(style_frame, text="Line Style:").grid(row=0, column=0, sticky="w", pady=2)
+        self.linestyle_var = tk.StringVar(value=self.curve_data.get("linestyle", "solid"))
+        linestyle_combo = ttk.Combobox(style_frame, textvariable=self.linestyle_var, state="readonly", width=15)
+        linestyle_combo['values'] = ('solid', 'dashed', 'dotted', 'dashdot')
+        linestyle_combo.grid(row=0, column=1, sticky="ew", padx=5, pady=2)
+        linestyle_combo.bind("<<ComboboxSelected>>", self.update_curve)
+
+        # Color button
+        color_button = tk.Button(self.details_frame, text="Change Color", command=self.change_color)
+        color_button.grid(row=5, column=0, sticky="ew", padx=5, pady=5)
+
+    def toggle_details(self):
+        if self.details_frame.winfo_viewable():
+            self.details_frame.grid_forget()
+            self.toggle_button.config(text="▶")
+        else:
+            self.details_frame.grid(row=1, column=0, sticky="ew", pady=(0, 5))
+            self.toggle_button.config(text="▼")
+        self.app.window.after(50, self.app.update_scroll_region_paper)
+
+    def change_color(self):
+        color_code = colorchooser.askcolor(title="Choose color")
+        if color_code and color_code[1]:
+            self.curve_data["color"] = color_code[1]
+            self.app.redraw_plot()
+
+    def update_curve(self, *args):
+        self.curve_data["name"] = self.name_var.get()
+        self.curve_data["linestyle"] = self.linestyle_var.get()
+        try:
+            x_data_str = self.x_data_text.get("1.0", tk.END).strip()
+            y_data_str = self.y_data_text.get("1.0", tk.END).strip()
+            x_data = [float(item.strip()) for item in x_data_str.split(',') if item.strip()]
+            y_data = [float(item.strip()) for item in y_data_str.split(',') if item.strip()]
+            if len(x_data) == len(y_data):
+                self.curve_data["x"] = x_data
+                self.curve_data["y"] = y_data
+        except (ValueError, IndexError):
+            pass
+        self.app.redraw_plot()
+
+    def on_select(self):
+        if self.selected_var.get():
+            self.app.selected_paper_curve = self.curve_data
+        else:
+            if self.app.selected_paper_curve == self.curve_data:
+                self.app.selected_paper_curve = None
+
+    def delete_curve(self):
+        if messagebox.askyesno("Confirm Delete", f"Are you sure you want to delete '{self.curve_data['name']}'?"):
+            if self.app.selected_paper_curve == self.curve_data:
+                self.app.selected_paper_curve = None
+            self.app.paper_curves.remove(self.curve_data)
+            self.destroy()
+            self.app.redraw_plot()
+            self.app.window.after(50, self.app.update_scroll_region_paper)
+
+
 class SensitometricPlotter:
     def __init__(self, root_window):
         self.window = root_window
@@ -1196,6 +1479,10 @@ class SensitometricPlotter:
             self.sidebar_visible = False
             self.show_sidebar_button.place(x=10, y=10)
 
+    def open_quadrant_system(self):
+        """Open the Quadrant System window"""
+        QuadrantSystemWindow(self.window, self)
+
     def export_curves(self):
         if not self.curves:
             messagebox.showinfo("Export", "There are no curves to export.")
@@ -1308,20 +1595,38 @@ class SensitometricPlotter:
         # Y data is always density
         y_data_density = y_input
 
-        new_curve = {
-            "name": f"Curve {self.next_curve_num}",
-            "x": x_data_log_h,
-            "y": y_data_density,
-            "color": f"C{len(self.curves) % 10}",
-            "linestyle": "solid",
-            "exposure_mode": exposure_mode  # Store mode with curve
-        }
-        self.curves.append(new_curve)
-        self.next_curve_num += 1
+        # Determine which tab is active (Film or Paper)
+        current_tab = self.notebook.index(self.notebook.select())
 
-        CurveControlFrame(self.scrollable_frame, new_curve, self)
+        if current_tab == 0:  # Film tab
+            new_curve = {
+                "name": f"Film {self.next_curve_num}",
+                "x": x_data_log_h,
+                "y": y_data_density,
+                "color": f"C{len(self.curves) % 10}",
+                "linestyle": "solid",
+                "exposure_mode": exposure_mode,
+                "curve_type": "film"
+            }
+            self.curves.append(new_curve)
+            self.next_curve_num += 1
+            CurveControlFrame(self.scrollable_frame, new_curve, self)
+            self.window.after(50, self.update_scroll_region)
+        else:  # Paper tab
+            new_curve = {
+                "name": f"Paper {self.next_paper_num}",
+                "x": x_data_log_h,
+                "y": y_data_density,
+                "color": f"C{len(self.paper_curves) % 10}",
+                "linestyle": "solid",
+                "curve_type": "paper"
+            }
+            self.paper_curves.append(new_curve)
+            self.next_paper_num += 1
+            PaperCurveControlFrame(self.scrollable_frame_paper, new_curve, self)
+            self.window.after(50, self.update_scroll_region_paper)
+
         self.redraw_plot()
-        self.window.after(50, self.update_scroll_region)
 
     def interpolate_log_h(self, densities, log_hs, target_density):
         """Interpolate to find log_H at a given density"""
