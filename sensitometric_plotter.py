@@ -215,7 +215,7 @@ class ISOAnalysisWindow:
 
         # Find point m: density = base_fog + 0.10
         target_density_m = base_fog + 0.10
-        log_hm = self.interpolate_log_h(y_data, x_data, target_density_m)
+        log_hm = self.app.interpolate_log_h(y_data, x_data, target_density_m)
 
         if log_hm is None:
             messagebox.showerror("Error", "Could not find point m on curve. Check base+fog value.")
@@ -223,7 +223,7 @@ class ISOAnalysisWindow:
 
         # Find point n: log_H = log_Hm + 1.30
         log_hn = log_hm + 1.30
-        point_n_density = self.interpolate_density(x_data, y_data, log_hn)
+        point_n_density = self.app.interpolate_density(x_data, y_data, log_hn)
 
         if point_n_density is None:
             messagebox.showerror("Error", "Could not find point n on curve. Curve may not extend far enough.")
@@ -322,47 +322,6 @@ class ISOAnalysisWindow:
         self.update_plot(log_hm, target_density_m, log_hn, point_n_density,
                         base_fog, compliance, delta_d, log_hfg, density_fg, ci, ci_result)
 
-    def interpolate_log_h(self, densities, log_hs, target_density):
-        """Interpolate to find log_H at a given density"""
-        for i in range(len(densities) - 1):
-            d1, d2 = densities[i], densities[i + 1]
-            if min(d1, d2) <= target_density <= max(d1, d2):
-                h1, h2 = log_hs[i], log_hs[i + 1]
-                if d2 == d1:
-                    return h1
-                t = (target_density - d1) / (d2 - d1)
-                return h1 + t * (h2 - h1)
-        return None
-
-    def interpolate_density(self, log_hs, densities, target_log_h):
-        """Interpolate to find density at a given log_H"""
-        for i in range(len(log_hs) - 1):
-            h1, h2 = log_hs[i], log_hs[i + 1]
-            if min(h1, h2) <= target_log_h <= max(h1, h2):
-                d1, d2 = densities[i], densities[i + 1]
-                if h2 == h1:
-                    return d1
-                t = (target_log_h - h1) / (h2 - h1)
-                return d1 + t * (d2 - d1)
-        return None
-
-    def round_to_iso_speed(self, log_hm):
-        """Round to nearest standard ISO speed value"""
-        iso_speeds = [12, 16, 20, 25, 32, 40, 50, 64, 80, 100, 125, 160, 200,
-                     250, 320, 400, 500, 640, 800, 1000, 1250, 1600, 2000, 2500, 3200]
-
-        hm = 10 ** log_hm
-        calculated_speed = 0.80 / hm
-        closest = min(iso_speeds, key=lambda x: abs(x - calculated_speed))
-        return closest
-
-    def round_to_speed_value(self, speed_value):
-        """Round a calculated speed value to nearest standard ISO speed"""
-        iso_speeds = [12, 16, 20, 25, 32, 40, 50, 64, 80, 100, 125, 160, 200,
-                     250, 320, 400, 500, 640, 800, 1000, 1250, 1600, 2000, 2500, 3200]
-        closest = min(iso_speeds, key=lambda x: abs(x - speed_value))
-        return closest
-
     def get_fg_point_from_curve(self, curve):
         """Get FG point log H from a curve"""
         try:
@@ -372,7 +331,7 @@ class ISOAnalysisWindow:
 
             # Find point m
             target_density_m = base_fog + 0.10
-            log_hm = self.interpolate_log_h(y_data, x_data, target_density_m)
+            log_hm = self.app.interpolate_log_h(y_data, x_data, target_density_m)
             if log_hm is None:
                 return None
 
@@ -396,7 +355,7 @@ class ISOAnalysisWindow:
             base_fog = min(y_data) if y_data else 0.10
 
             target_density_m = base_fog + 0.10
-            log_hm = self.interpolate_log_h(y_data, x_data, target_density_m)
+            log_hm = self.app.interpolate_log_h(y_data, x_data, target_density_m)
             return log_hm
         except:
             return None
@@ -512,7 +471,7 @@ class QuadrantAnalysisWindow:
 
         # --- Parameters ---
         self.paper_ler = tk.DoubleVar(value=1.05)
-        self.scene_lsbr = tk.DoubleVar(value=3.0) # 10 stops
+        self.scene_lsbr = tk.DoubleVar(value=7.0) # in stops
         self.flare = tk.DoubleVar(value=0.4)
 
         # --- Main Layout ---
@@ -551,7 +510,7 @@ class QuadrantAnalysisWindow:
     def run_analysis(self):
         self.draw_plot(self.paper_ler.get(), self.scene_lsbr.get(), self.flare.get())
 
-    def draw_plot(self, paper_ler, scene_lsbr, flare):
+    def draw_plot(self, paper_ler, scene_lsbr_stops, flare):
         for ax_row in self.axes:
             for ax in ax_row:
                 ax.clear()
@@ -559,12 +518,14 @@ class QuadrantAnalysisWindow:
         x_film, y_film = self.curve_data["x"], self.curve_data["y"]
         if len(x_film) < 2: return
 
+        scene_lsbr_log = scene_lsbr_stops * 0.301
+
         # --- Calculations ---
-        d_min = min(y_film)
-        d_max = max(y_film)
+        d_min_film = min(y_film)
+        d_max_film = max(y_film)
         
         # Define useful negative density range based on paper
-        nd_start = d_min + 0.1
+        nd_start = d_min_film + 0.1
         nd_end = nd_start + paper_ler
         
         # Find corresponding exposure points on film
@@ -577,56 +538,108 @@ class QuadrantAnalysisWindow:
             log_h_end = log_h_end or max(x_film)
 
         film_log_h_range = log_h_end - log_h_start
+        if film_log_h_range <= flare:
+            messagebox.showerror("Error", "Flare must be smaller than the film's usable log H range.")
+            return
 
-        # --- Q1: Film Curve (Top Right) ---
-        ax1 = self.axes[0, 1]
-        ax1.plot(x_film, y_film, 'k-')
-        ax1.set_title("I: Film Characteristic")
-        ax1.set_xlabel("Log Exposure (Log H)")
-        ax1.set_ylabel("Negative Density")
-        ax1.grid(True, alpha=0.5)
-        ax1.axvspan(log_h_start, log_h_end, color='green', alpha=0.1, label='Useful Range')
+        # --- Setup Axes ---
+        ax_film = self.axes[0, 1]
+        ax_paper = self.axes[0, 0]
+        ax_repro = self.axes[1, 0]
+        ax_flare = self.axes[1, 1]
 
-        # --- Q2: Paper Curve (Top Left) ---
-        ax2 = self.axes[0, 0]
-        neg_d_axis = self._linspace(d_min, d_max, 100)
+        # --- Q1: Camera & Flare (Bottom Right) ---
+        scene_axis = self._linspace(0, scene_lsbr_log, 100)
+        
+        # Flare model: I_film = k * L_scene + I_flare
+        # Map scene luminance range to the usable film exposure range
+        L_scene_max = 10**scene_lsbr_log
+        H_film_start = 10**log_h_start
+        H_film_end = 10**log_h_end
+
+        # Add flare as a constant exposure added to the scene exposure range
+        # The total range on film is compressed by flare
+        log_h_range_on_film = film_log_h_range - flare
+        if log_h_range_on_film <= 0:
+            messagebox.showerror("Error", "Flare cannot be greater than or equal to the film's Log H range.")
+            return
+        
+        # Map scene log range [0, scene_lsbr_log] to film log H range [log_h_start, log_h_start + log_h_range_on_film]
+        # This is a simplified model where flare compresses the range linearly in log space.
+        log_h_on_film = [log_h_start + (s / scene_lsbr_log) * log_h_range_on_film for s in scene_axis]
+
+        ax_flare.plot(scene_axis, log_h_on_film, 'k-')
+        ax_flare.set_title("I: Camera & Flare")
+        ax_flare.set_xlabel("Log Scene Luminance")
+        ax_flare.set_ylabel("Log Exposure on Film")
+        ax_flare.invert_xaxis()
+        ax_flare.invert_yaxis()
+        ax_flare.grid(True, alpha=0.5)
+
+        # --- Q2: Film Curve (Top Right) ---
+        ax_film.plot(x_film, y_film, 'k-')
+        ax_film.set_title("II: Film Characteristic")
+        ax_film.set_xlabel("Log Exposure on Film")
+        ax_film.set_ylabel("Negative Density")
+        ax_film.grid(True, alpha=0.5)
+
+        # --- Q3: Paper Curve (Top Left) ---
+        neg_d_axis = self._linspace(d_min_film, d_max_film, 100)
         print_d_min, print_d_max = 0.05, 1.8
         paper_curve = [print_d_max - (d - nd_start) * (print_d_max - print_d_min) / paper_ler for d in neg_d_axis]
-        paper_curve = [max(print_d_min, min(print_d_max, d)) for d in paper_curve] # Clamp values
-        ax2.plot(neg_d_axis, paper_curve, 'k-')
-        ax2.set_title("II: Paper Characteristic")
-        ax2.set_xlabel("Negative Density")
-        ax2.set_ylabel("Print Reflection Density")
-        ax2.invert_xaxis()
-        ax2.grid(True, alpha=0.5)
+        paper_curve = [max(print_d_min, min(print_d_max, d)) for d in paper_curve]
+        ax_paper.plot(neg_d_axis, paper_curve, 'k-')
+        ax_paper.set_title("III: Paper Characteristic")
+        ax_paper.set_xlabel("Negative Density")
+        ax_paper.set_ylabel("Print Reflection Density")
+        ax_paper.invert_xaxis()
+        ax_paper.grid(True, alpha=0.5)
 
-        # --- Q3: Scene & Flare (Bottom Left) ---
-        ax3 = self.axes[1, 0]
-        scene_axis = self._linspace(0, scene_lsbr, 100)
-        # Simple flare model: compresses the range
-        effective_film_range = film_log_h_range - flare
-        log_h_on_film = [log_h_start + (s / scene_lsbr) * effective_film_range for s in scene_axis]
-        ax3.plot(scene_axis, log_h_on_film, 'k-')
-        ax3.set_title("III: Scene & Flare")
-        ax3.set_xlabel("Log Scene Luminance")
-        ax3.set_ylabel("Log Exposure (Log H)")
-        ax3.invert_xaxis()
-        ax3.invert_yaxis()
-        ax3.grid(True, alpha=0.5)
-
-        # --- Q4: Tone Reproduction (Bottom Right) ---
-        ax4 = self.axes[1, 1]
+        # --- Q4: Tone Reproduction (Bottom Left) ---
         final_print_densities = []
         for log_h in log_h_on_film:
             neg_d = self.app.interpolate_density(x_film, y_film, log_h)
-            if neg_d is None: neg_d = d_min
+            if neg_d is None: neg_d = d_min_film
             print_d = print_d_max - (neg_d - nd_start) * (print_d_max - print_d_min) / paper_ler
             final_print_densities.append(max(print_d_min, min(print_d_max, print_d)))
-        ax4.plot(scene_axis, final_print_densities, 'k-')
-        ax4.set_title("IV: Final Tone Reproduction")
-        ax4.set_xlabel("Log Scene Luminance")
-        ax4.set_ylabel("Print Reflection Density")
-        ax4.grid(True, alpha=0.5)
+        ax_repro.plot(scene_axis, final_print_densities, 'k-')
+        ax_repro.set_title("IV: Final Tone Reproduction")
+        ax_repro.set_xlabel("Log Scene Luminance")
+        ax_repro.set_ylabel("Print Reflection Density")
+        ax_repro.invert_yaxis()
+        ax_repro.grid(True, alpha=0.5)
+
+        # --- Trace lines ---
+        scene_min, scene_max = 0, scene_lsbr_log
+        log_h_min, log_h_max = min(log_h_on_film), max(log_h_on_film)
+        neg_d_for_h_min = self.app.interpolate_density(x_film, y_film, log_h_min) or d_min_film
+        neg_d_for_h_max = self.app.interpolate_density(x_film, y_film, log_h_max) or d_min_film
+        print_d_for_neg_min = print_d_max - (neg_d_for_h_min - nd_start) * (print_d_max - print_d_min) / paper_ler
+        print_d_for_neg_max = print_d_max - (neg_d_for_h_max - nd_start) * (print_d_max - print_d_min) / paper_ler
+
+        # Trace shadow
+        ax_flare.plot([scene_max, scene_max], [ax_flare.get_ylim()[0], log_h_min], 'g:')
+        ax_flare.plot([ax_flare.get_xlim()[0], scene_max], [log_h_min, log_h_min], 'g:')
+        ax_film.plot([log_h_min, log_h_min], [ax_film.get_ylim()[0], neg_d_for_h_min], 'g:')
+        ax_film.plot([log_h_min, ax_film.get_xlim()[1]], [neg_d_for_h_min, neg_d_for_h_min], 'g:')
+        ax_paper.plot([neg_d_for_h_min, neg_d_for_h_min], [ax_paper.get_ylim()[0], print_d_for_neg_min], 'g:')
+        ax_paper.plot([ax_paper.get_xlim()[0], neg_d_for_h_min], [print_d_for_neg_min, print_d_for_neg_min], 'g:')
+        ax_repro.plot([scene_max, scene_max], [ax_repro.get_ylim()[0], print_d_for_neg_min], 'g:')
+
+        # Trace highlight
+        ax_flare.plot([scene_min, scene_min], [ax_flare.get_ylim()[0], log_h_max], 'r:')
+        ax_flare.plot([ax_flare.get_xlim()[0], scene_min], [log_h_max, log_h_max], 'r:')
+        ax_film.plot([log_h_max, log_h_max], [ax_film.get_ylim()[0], neg_d_for_h_max], 'r:')
+        ax_film.plot([log_h_max, ax_film.get_xlim()[1]], [neg_d_for_h_max, neg_d_for_h_max], 'r:')
+        ax_paper.plot([neg_d_for_h_max, neg_d_for_h_max], [ax_paper.get_ylim()[0], print_d_for_neg_max], 'r:')
+        ax_paper.plot([ax_paper.get_xlim()[0], neg_d_for_h_max], [print_d_for_neg_max, print_d_for_neg_max], 'r:')
+        ax_repro.plot([scene_min, scene_min], [ax_repro.get_ylim()[0], print_d_for_neg_max], 'r:')
+
+        # --- Share axes limits for alignment ---
+        ax_film.sharey(ax_paper)
+        ax_repro.sharex(ax_flare)
+        ax_repro.sharey(ax_paper) # This will align print densities
+        ax_film.sharex(ax_flare) # This will align log exposures
 
         self.fig.tight_layout()
         self.canvas.draw()
@@ -1245,6 +1258,32 @@ class SensitometricPlotter:
         CurveControlFrame(self.scrollable_frame, new_curve, self)
         self.redraw_plot()
         self.window.after(50, self.update_scroll_region)
+
+    def interpolate_log_h(self, densities, log_hs, target_density):
+        """Interpolate to find log_H at a given density"""
+        if not densities or not log_hs: return None
+        for i in range(len(densities) - 1):
+            d1, d2 = densities[i], densities[i + 1]
+            if min(d1, d2) <= target_density <= max(d1, d2):
+                h1, h2 = log_hs[i], log_hs[i + 1]
+                if d2 == d1:
+                    return h1
+                t = (target_density - d1) / (d2 - d1)
+                return h1 + t * (h2 - h1)
+        return None
+
+    def interpolate_density(self, log_hs, densities, target_log_h):
+        """Interpolate to find density at a given log_H"""
+        if not log_hs or not densities: return None
+        for i in range(len(log_hs) - 1):
+            h1, h2 = log_hs[i], log_hs[i + 1]
+            if min(h1, h2) <= target_log_h <= max(h1, h2):
+                d1, d2 = densities[i], densities[i + 1]
+                if h2 == h1:
+                    return d1
+                t = (target_log_h - h1) / (h2 - h1)
+                return d1 + t * (d2 - d1)
+        return None
 
     def redraw_plot(self):
         self.ax.clear()
