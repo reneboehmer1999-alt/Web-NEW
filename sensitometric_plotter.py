@@ -4,6 +4,7 @@ import matplotlib.pyplot as plt
 from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg
 from matplotlib.patches import Arc
 import math
+import numpy as np
 
 class ISOAnalysisWindow:
     """Window for analyzing ISO compliance of a curve"""
@@ -671,13 +672,18 @@ class CurveControlFrame(tk.Frame):
         self.name_entry.grid(row=0, column=1, sticky="ew", padx=5)
         self.name_var.trace_add("write", self.update_curve)
 
+        # Selection checkbox for quadrant system
+        self.selected_var = tk.BooleanVar(value=False)
+        select_cb = tk.Checkbutton(header_frame, variable=self.selected_var, command=self.on_select)
+        select_cb.grid(row=0, column=2, padx=2)
+
         # Reference indicator
         self.ref_label = tk.Label(header_frame, text="", fg="green", font=("Helvetica", 8, "bold"))
-        self.ref_label.grid(row=0, column=2, padx=2)
+        self.ref_label.grid(row=0, column=3, padx=2)
         self.update_ref_indicator()
 
         delete_button = tk.Button(header_frame, text="X", fg="red", command=self.delete_curve, width=3)
-        delete_button.grid(row=0, column=3, padx=2)
+        delete_button.grid(row=0, column=4, padx=2)
 
         # Details frame
         self.details_frame = tk.Frame(self)
@@ -824,12 +830,22 @@ class CurveControlFrame(tk.Frame):
             pass
         self.app.redraw_plot()
 
+    def on_select(self):
+        if self.selected_var.get():
+            self.app.selected_film_curve = self.curve_data
+        else:
+            if self.app.selected_film_curve == self.curve_data:
+                self.app.selected_film_curve = None
+
     def delete_curve(self):
         if messagebox.askyesno("Confirm Delete", f"Are you sure you want to delete '{self.curve_data['name']}'?"):
             # Clear reference if this was the reference curve
             if hasattr(self.app, 'reference_curve') and self.app.reference_curve == self.curve_data:
                 self.app.reference_curve = None
                 self.app.reference_iso_speed = None
+            # Clear selection if this was the selected curve
+            if hasattr(self.app, 'selected_film_curve') and self.app.selected_film_curve == self.curve_data:
+                self.app.selected_film_curve = None
             self.app.curves.remove(self.curve_data)
             self.destroy()
             self.app.redraw_plot()
@@ -841,8 +857,10 @@ class SensitometricPlotter:
         self.window.title("Multi-Curve Sensitometric Plotter")
         self.window.geometry("1200x750")
 
-        self.curves = []
+        self.curves = []  # Film curves
+        self.paper_curves = []  # Paper curves
         self.next_curve_num = 1
+        self.next_paper_num = 1
         self.sidebar_visible = True
         self.show_markers = tk.BooleanVar(value=True)
 
@@ -852,6 +870,10 @@ class SensitometricPlotter:
         # Reference curve for relative speed calculations
         self.reference_curve = None
         self.reference_iso_speed = None
+
+        # Selected curves for quadrant system
+        self.selected_film_curve = None
+        self.selected_paper_curve = None
 
         # Linestyle mapping
         self.linestyle_map = {
@@ -882,6 +904,8 @@ class SensitometricPlotter:
             label="Curve Manager",
             variable=self.show_curve_manager,
             command=self.toggle_sidebar)
+        windows_menu.add_separator()
+        windows_menu.add_command(label="Quadrant System...", command=self.open_quadrant_system)
 
         # Settings Menu
         settings_menu = tk.Menu(menubar, tearoff=0)
@@ -959,14 +983,21 @@ class SensitometricPlotter:
             font=("Helvetica", 12, "bold"), bg="#e0e0e0"
         ).pack(side=tk.LEFT, padx=10, pady=5)
 
-        # Scrollable area
-        scroll_container = tk.Frame(self.sidebar_container)
-        scroll_container.pack(fill=tk.BOTH, expand=True, padx=5, pady=5)
+        # Tabbed interface for Film and Paper curves
+        self.notebook = ttk.Notebook(self.sidebar_container)
+        self.notebook.pack(fill=tk.BOTH, expand=True, padx=5, pady=5)
 
-        self.scrollbar = tk.Scrollbar(scroll_container)
+        # Film curves tab
+        film_tab = tk.Frame(self.notebook)
+        self.notebook.add(film_tab, text="Film Curves")
+
+        scroll_container_film = tk.Frame(film_tab)
+        scroll_container_film.pack(fill=tk.BOTH, expand=True)
+
+        self.scrollbar = tk.Scrollbar(scroll_container_film)
         self.scrollbar.pack(side=tk.RIGHT, fill=tk.Y)
 
-        self.canvas = tk.Canvas(scroll_container, highlightthickness=0, yscrollcommand=self.scrollbar.set)
+        self.canvas = tk.Canvas(scroll_container_film, highlightthickness=0, yscrollcommand=self.scrollbar.set)
         self.canvas.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
 
         self.scrollbar.config(command=self.canvas.yview)
@@ -974,10 +1005,32 @@ class SensitometricPlotter:
         self.scrollable_frame = tk.Frame(self.canvas)
         self.canvas_frame = self.canvas.create_window((0, 0), window=self.scrollable_frame, anchor="nw")
 
-        # Bind events
+        # Paper curves tab
+        paper_tab = tk.Frame(self.notebook)
+        self.notebook.add(paper_tab, text="Paper Curves")
+
+        scroll_container_paper = tk.Frame(paper_tab)
+        scroll_container_paper.pack(fill=tk.BOTH, expand=True)
+
+        self.scrollbar_paper = tk.Scrollbar(scroll_container_paper)
+        self.scrollbar_paper.pack(side=tk.RIGHT, fill=tk.Y)
+
+        self.canvas_paper = tk.Canvas(scroll_container_paper, highlightthickness=0, yscrollcommand=self.scrollbar_paper.set)
+        self.canvas_paper.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+
+        self.scrollbar_paper.config(command=self.canvas_paper.yview)
+
+        self.scrollable_frame_paper = tk.Frame(self.canvas_paper)
+        self.canvas_frame_paper = self.canvas_paper.create_window((0, 0), window=self.scrollable_frame_paper, anchor="nw")
+
+        # Bind events for film tab
         self.scrollable_frame.bind("<Configure>", self.on_frame_configure)
         self.canvas.bind("<Configure>", self.on_canvas_configure)
         self.canvas.bind_all("<MouseWheel>", self._on_mousewheel)
+
+        # Bind events for paper tab
+        self.scrollable_frame_paper.bind("<Configure>", self.on_frame_configure_paper)
+        self.canvas_paper.bind("<Configure>", self.on_canvas_configure_paper)
 
         # Floating button
         self.show_sidebar_button = tk.Button(
@@ -1114,6 +1167,17 @@ class SensitometricPlotter:
     def update_scroll_region(self):
         self.scrollable_frame.update_idletasks()
         self.canvas.configure(scrollregion=self.canvas.bbox("all"))
+
+    def on_frame_configure_paper(self, event=None):
+        self.canvas_paper.configure(scrollregion=self.canvas_paper.bbox("all"))
+
+    def on_canvas_configure_paper(self, event):
+        canvas_width = event.width
+        self.canvas_paper.itemconfig(self.canvas_frame_paper, width=canvas_width)
+
+    def update_scroll_region_paper(self):
+        self.scrollable_frame_paper.update_idletasks()
+        self.canvas_paper.configure(scrollregion=self.canvas_paper.bbox("all"))
 
     def _on_mousewheel(self, event):
         if self.sidebar_visible and self.canvas.winfo_containing(event.x_root, event.y_root) == self.canvas:
